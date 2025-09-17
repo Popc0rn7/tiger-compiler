@@ -2,9 +2,11 @@
 
 #include "slp.h"
 
+int max(int a, int b) { return a > b ? a : b; }
+
 namespace absyn {
 int absyn::CompoundStm::MaxArgs() const {
-  return stm1->MaxArgs() + stm2->MaxArgs();
+  return max(stm1->MaxArgs(), stm2->MaxArgs());
 }
 
 Table *absyn::CompoundStm::Interp(Table *t) const {
@@ -22,7 +24,7 @@ Table *absyn::AssignStm::Interp(Table *t) const {
 }
 
 int absyn::PrintStm::MaxArgs() const {
-  return 1 + exps->MaxArgs();
+  return max(exps->NumExps(), exps->MaxArgs());
 }
 
 Table *absyn::PrintStm::Interp(Table *t) const {
@@ -48,7 +50,7 @@ IntAndTable *absyn::NumExp::Interp(Table *t) const {
 }
 
 int absyn::OpExp::MaxArgs() const {
-  return left_->MaxArgs() + right_->MaxArgs();
+  return max(left_->MaxArgs(), right_->MaxArgs());
 }
 
 IntAndTable *absyn::OpExp::Interp(Table *t) const {
@@ -74,7 +76,7 @@ IntAndTable *absyn::OpExp::Interp(Table *t) const {
 }
 
 int absyn::EseqExp::MaxArgs() const {
-  return stm->MaxArgs() + exp->MaxArgs();
+  return max(stm->MaxArgs(), exp->MaxArgs());
 }
 
 IntAndTable *absyn::EseqExp::Interp(Table *t) const {
@@ -85,7 +87,7 @@ IntAndTable *absyn::EseqExp::Interp(Table *t) const {
 int absyn::ExpList::MaxArgs() const {
   int max_args = 0;
   for (const auto &exp : exp_list_) {
-    max_args += exp->MaxArgs();
+    max_args = max(exp->MaxArgs(), max_args);
   }
   return max_args;
 }
