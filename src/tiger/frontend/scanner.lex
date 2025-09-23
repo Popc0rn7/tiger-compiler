@@ -94,6 +94,23 @@ id [a-zA-Z][0-9a-zA-Z_]*
 
  /* reserved words */
 "array"     return yy::parser::make_ARRAY(loc);
+"if"        return yy::parser::make_IF(loc);
+"then"      return yy::parser::make_THEN(loc);
+"while"     return yy::parser::make_WHILE(loc);
+"for"       return yy::parser::make_FOR(loc);
+"to"        return yy::parser::make_TO(loc);
+"let"       return yy::parser::make_LET(loc);
+"in"        return yy::parser::make_IN(loc);
+"end"       return yy::parser::make_END(loc);
+"break"     return yy::parser::make_BREAK(loc);
+"nil"       return yy::parser::make_NIL(loc);
+"var"       return yy::parser::make_VAR(loc);
+
+"do"        return yy::parser::make_DO(loc);
+"type"      return yy::parser::make_TYPE(loc);
+"function"  return yy::parser::make_FUNCTION(loc);
+"of"        return yy::parser::make_OF(loc);
+"else"      return yy::parser::make_ELSE(loc);
 
  /*
   * skip white space chars.
@@ -101,6 +118,34 @@ id [a-zA-Z][0-9a-zA-Z_]*
   */
 [ \t]+ { loc.step(); }
 \n+ { loc.lines(yyleng); loc.step(); }
+
+":="    return yy::parser::make_ASSIGN(loc);
+","     return yy::parser::make_COMMA(loc);
+":"     return yy::parser::make_COLON(loc);
+"("     return yy::parser::make_LPAREN(loc);
+")"     return yy::parser::make_RPAREN(loc);
+"["     return yy::parser::make_LBRACK(loc);
+"]"     return yy::parser::make_RBRACK(loc);
+"{"     return yy::parser::make_LBRACE(loc);
+"}"     return yy::parser::make_RBRACE(loc);
+"."     return yy::parser::make_DOT(loc);
+
+";"     return yy::parser::make_SEMICOLON(loc);
+"="     return yy::parser::make_EQ(loc);
+"!="    return yy::parser::make_NEQ(loc);
+">"     return yy::parser::make_GT(loc);
+"<"     return yy::parser::make_LT(loc);
+">="    return yy::parser::make_GE(loc);
+"<="    return yy::parser::make_LE(loc);
+
+"+"     return yy::parser::make_PLUS(loc);
+"-"     return yy::parser::make_MINUS(loc);
+"*"     return yy::parser::make_TIMES(loc);
+"/"     return yy::parser::make_DIVIDE(loc);
+
+{id} { return make_ID(yytext, loc); }
+{digit}+ { return make_INT(yytext, loc); }
+
 
 . { ERROR("illegal token"); }
 
