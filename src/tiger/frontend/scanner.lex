@@ -23,7 +23,6 @@ using location_type = yy::parser::location_type;
  /* You can add lex definitions here. */
 digit [0-9]
 id [a-zA-Z][0-9a-zA-Z_]*
-string \"(\\.|[^\"])*\"
  /* states */
 %x COMMENT STR
 
@@ -94,6 +93,34 @@ string \"(\\.|[^\"])*\"
 
  /* TODO: add your rules here (lab2). */
 
+"\"" {
+  BEGIN(STR);
+  string_buf_ptr = string_buf;
+}
+"/"+"*" { comment_level = 1; BEGIN(COMMENT); }
+
+<STR>{
+  "\"" {
+    *string_buf_ptr = '\0';
+    BEGIN(INITIAL);
+    return yy::parser::make_STRING(string_buf, loc);
+  }
+  "\\n" *string_buf_ptr++ = '\n';
+  "\\t" *string_buf_ptr++ = '\t';
+  "\\r" *string_buf_ptr++ = '\r';
+  . {
+    *string_buf_ptr++ = yytext[0];
+  }
+}
+
+<COMMENT>{
+  "/*" { comment_level++; }
+  "*/" { comment_level--; if (comment_level == 0) BEGIN(INITIAL); };
+  .|"\n" {loc.step();};
+}
+
+
+
  /* reserved words */
 "array"     return yy::parser::make_ARRAY(loc);
 "if"        return yy::parser::make_IF(loc);
@@ -136,7 +163,7 @@ string \"(\\.|[^\"])*\"
 "|"     return yy::parser::make_OR(loc);
 "&"     return yy::parser::make_AND(loc);
 "="     return yy::parser::make_EQ(loc);
-"!="    return yy::parser::make_NEQ(loc);
+"<>"    return yy::parser::make_NEQ(loc);
 ">"     return yy::parser::make_GT(loc);
 "<"     return yy::parser::make_LT(loc);
 ">="    return yy::parser::make_GE(loc);
@@ -149,10 +176,9 @@ string \"(\\.|[^\"])*\"
 
 {id}    return make_ID(yytext, loc);
 {digit}+ return make_INT(yytext, loc);
-{string} return make_STRING(yytext+1, loc);
 
  /* TODO: low, lower, uminus */
- 
+
 . { ERROR("illegal token"); }
 
  /* End of TODO */
@@ -171,13 +197,6 @@ yy::parser::symbol_type make_INT(const std::string &s, const location_type &loc)
   } catch (std::out_of_range const& ex) {
     ERROR("integer is out of range: " + s);
   }
-}
-
-std::string trim(const std::string &s) {
-  size_t start = s.find_first_not_of(" \t\n\r");
-  if (start == std::string::npos) return "";
-  size_t end = s.find_last_not_of(" \t\n\r");
-  return s.substr(start, end - start + 1);
 }
 
 yy::parser::symbol_type make_STRING(const std::string &s, const location_type &loc)
