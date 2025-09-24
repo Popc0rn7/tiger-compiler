@@ -17,12 +17,14 @@ using location_type = yy::parser::location_type;
 %{
   yy::parser::symbol_type make_ID(std::string_view, const location_type&);
   yy::parser::symbol_type make_INT(const std::string &, const location_type&);
-  yy::parser::symbol_type make_STRING(const std::string &, const location_type&);
+  char dec2char(const char *dec);
 %}
 
  /* You can add lex definitions here. */
 digit [0-9]
 id [a-zA-Z][0-9a-zA-Z_]*
+oct [0-9]{1,3}
+empty [ \t\n\r]+
  /* states */
 %x COMMENT STR
 
@@ -105,9 +107,13 @@ id [a-zA-Z][0-9a-zA-Z_]*
     BEGIN(INITIAL);
     return yy::parser::make_STRING(string_buf, loc);
   }
+  "\\\"" *string_buf_ptr++ = '\"';
   "\\n" *string_buf_ptr++ = '\n';
   "\\t" *string_buf_ptr++ = '\t';
   "\\r" *string_buf_ptr++ = '\r';
+  "\\\\" *string_buf_ptr++ = '\\';
+  "\\"{empty}"\\" /* skip escaped newline */ {}
+  "\\"{oct} *string_buf_ptr++ = dec2char(yytext + 1);
   . {
     *string_buf_ptr++ = yytext[0];
   }
@@ -115,8 +121,9 @@ id [a-zA-Z][0-9a-zA-Z_]*
 
 <COMMENT>{
   "/*" { comment_level++; }
-  "*/" { comment_level--; if (comment_level == 0) BEGIN(INITIAL); };
-  .|"\n" {loc.step();};
+  "*/" { comment_level--; loc.step(); if (comment_level == 0) BEGIN(INITIAL); }
+  .    { loc.step(); }
+  "\n" { loc.lines(1); }
 }
 
 
@@ -235,4 +242,9 @@ void TigerFrontendDriver::scan_begin() {
 
 void TigerFrontendDriver::scan_end() {
   fclose(yyin);
+}
+
+char dec2char(const char *dec) {
+  int val = (dec[0] - '0') * 100 + (dec[1] - '0') * 10 + (dec[2] - '0');
+  return static_cast<char>(val);
 }
