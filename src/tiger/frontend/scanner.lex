@@ -151,6 +151,8 @@ string \"(\\.|[^\"])*\"
 {digit}+ return make_INT(yytext, loc);
 {string} return make_STRING(yytext+1, loc);
 
+ /* TODO: low, lower, uminus */
+ 
 . { ERROR("illegal token"); }
 
  /* End of TODO */
