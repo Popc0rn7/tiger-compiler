@@ -70,6 +70,7 @@ public:
   // TODO: you'll have to add some definitions here (lab1).
   int MaxArgs() const override;
   IntAndTable *Interp(Table *) const override;
+
 private:
   std::string id;
 };
@@ -80,6 +81,7 @@ public:
   // TODO: you'll have to add some definitions here (lab1).
   int MaxArgs() const override;
   IntAndTable *Interp(Table *) const override;
+
 private:
   int num;
 };
@@ -91,6 +93,7 @@ public:
   // TODO: you'll have to add some definitions here (lab1).
   int MaxArgs() const override;
   IntAndTable *Interp(Table *) const override;
+
 private:
   Exp *left_;
   BinOp oper_;
@@ -103,6 +106,7 @@ public:
   // TODO: you'll have to add some definitions here (lab1).
   int MaxArgs() const override;
   IntAndTable *Interp(Table *) const override;
+
 private:
   Stm *stm;
   Exp *exp;
