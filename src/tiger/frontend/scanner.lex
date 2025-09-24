@@ -17,12 +17,14 @@ using location_type = yy::parser::location_type;
 %{
   yy::parser::symbol_type make_ID(std::string_view, const location_type&);
   yy::parser::symbol_type make_INT(const std::string &, const location_type&);
+  yy::parser::symbol_type make_STRING(const std::string &, const location_type&);
 %}
 
  /* You can add lex definitions here. */
 digit [0-9]
 id [a-zA-Z][0-9a-zA-Z_]*
-
+string \"(\\.|[^\"])*\"
+ /* states */
 %x COMMENT STR
 
 %{
@@ -143,9 +145,9 @@ id [a-zA-Z][0-9a-zA-Z_]*
 "*"     return yy::parser::make_TIMES(loc);
 "/"     return yy::parser::make_DIVIDE(loc);
 
-{id} { return make_ID(yytext, loc); }
-{digit}+ { return make_INT(yytext, loc); }
-
+{id}    return make_ID(yytext, loc);
+{digit}+ return make_INT(yytext, loc);
+{string} return make_STRING(yytext+1, loc);
 
 . { ERROR("illegal token"); }
 
@@ -165,6 +167,12 @@ yy::parser::symbol_type make_INT(const std::string &s, const location_type &loc)
   } catch (std::out_of_range const& ex) {
     ERROR("integer is out of range: " + s);
   }
+}
+
+yy::parser::symbol_type make_STRING(const std::string &s, const location_type &loc)
+{
+  std::string str = s.substr(0, s.size()-1);
+  return yy::parser::make_STRING(str, loc);
 }
 
 void TigerFrontendDriver::scan_begin() {
