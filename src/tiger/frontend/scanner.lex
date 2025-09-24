@@ -133,6 +133,8 @@ string \"(\\.|[^\"])*\"
 "."     return yy::parser::make_DOT(loc);
 
 ";"     return yy::parser::make_SEMICOLON(loc);
+"|"     return yy::parser::make_OR(loc);
+"&"     return yy::parser::make_AND(loc);
 "="     return yy::parser::make_EQ(loc);
 "!="    return yy::parser::make_NEQ(loc);
 ">"     return yy::parser::make_GT(loc);
@@ -169,9 +171,34 @@ yy::parser::symbol_type make_INT(const std::string &s, const location_type &loc)
   }
 }
 
+std::string trim(const std::string &s) {
+  size_t start = s.find_first_not_of(" \t\n\r");
+  if (start == std::string::npos) return "";
+  size_t end = s.find_last_not_of(" \t\n\r");
+  return s.substr(start, end - start + 1);
+}
+
 yy::parser::symbol_type make_STRING(const std::string &s, const location_type &loc)
 {
-  std::string str = s.substr(0, s.size()-1);
+  std::string str = s.substr(0, s.length() - 1); // remove the last "
+  for (size_t i = 0; i < str.length(); ++i) {
+    if (str[i] == '\\') {
+      if (i + 1 >= str.length()) {
+        ERROR("invalid string literal");
+      }
+      char next_char = str[i + 1];
+      switch (next_char) {
+        case 'n': str[i] = '\n'; break;
+        case 't': str[i] = '\t'; break;
+        case 'r': str[i] = '\r'; break;
+        case '\\': str[i] = '\\'; break;
+        case '"': str[i] = '"'; break;
+        default:
+          ERROR("invalid escape sequence: \\" + std::string(1, next_char));
+      }
+      str.erase(i + 1, 1); // remove the escape character
+    }
+  }
   return yy::parser::make_STRING(str, loc);
 }
 
