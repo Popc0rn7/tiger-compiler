@@ -23,7 +23,7 @@ using location_type = yy::parser::location_type;
  /* You can add lex definitions here. */
 digit [0-9]
 id [a-zA-Z][0-9a-zA-Z_]*
-oct [0-9]{1,3}
+dec [0-9]{1,3}
 empty [ \t\n\r]+
  /* states */
 %x COMMENT STR
@@ -112,8 +112,8 @@ empty [ \t\n\r]+
   "\\t" *string_buf_ptr++ = '\t';
   "\\r" *string_buf_ptr++ = '\r';
   "\\\\" *string_buf_ptr++ = '\\';
-  "\\"{empty}"\\" /* skip escaped newline */ {}
-  "\\"{oct} *string_buf_ptr++ = dec2char(yytext + 1);
+  "\\"{empty}"\\" /* skip escaped newline */ {loc.lines(1);}
+  "\\"{dec} *string_buf_ptr++ = dec2char(yytext + 1);
   . {
     *string_buf_ptr++ = yytext[0];
   }
