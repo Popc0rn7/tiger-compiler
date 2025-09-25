@@ -95,12 +95,11 @@ empty [ \t\n\r]+
 
  /* TODO: add your rules here (lab2). */
 
+ /* impl string */ 
 "\"" {
   BEGIN(STR);
   string_buf_ptr = string_buf;
 }
-"/"+"*" { comment_level = 1; BEGIN(COMMENT); }
-
 <STR>{
   "\"" {
     *string_buf_ptr = '\0';
@@ -112,22 +111,23 @@ empty [ \t\n\r]+
   "\\t" *string_buf_ptr++ = '\t';
   "\\r" *string_buf_ptr++ = '\r';
   "\\\\" *string_buf_ptr++ = '\\';
+
   "\\^"[A-Z] *string_buf_ptr++ = yytext[2] - '@'; // control characters
-  "\\"{empty}"\\" /* skip escaped newline */ {loc.lines(1);}
   "\\"{dec} *string_buf_ptr++ = dec2char(yytext + 1);
+  "\\"{empty}"\\" /* PROBLEM: skip escaped newline */ {loc.lines(1);}
   . {
     *string_buf_ptr++ = yytext[0];
   }
 }
 
+ /* impl comment */
+"/"+"*" { comment_level = 1; BEGIN(COMMENT); }
 <COMMENT>{
   "/*" { comment_level++; }
   "*/" { comment_level--; loc.step(); if (comment_level == 0) BEGIN(INITIAL); }
-  .    { loc.step(); }
   "\n" { loc.lines(1); }
+  .    { loc.step(); }
 }
-
-
 
  /* reserved words */
 "array"     return yy::parser::make_ARRAY(loc);
@@ -156,6 +156,7 @@ empty [ \t\n\r]+
 [ \t]+ { loc.step(); }
 \n+ { loc.lines(yyleng); loc.step(); }
 
+  /* symbols */
 ":="    return yy::parser::make_ASSIGN(loc);
 ","     return yy::parser::make_COMMA(loc);
 ":"     return yy::parser::make_COLON(loc);
@@ -187,6 +188,8 @@ empty [ \t\n\r]+
 
  /* TODO: low, lower, uminus */
 
+
+ /* handle illegal token */
 . { ERROR("illegal token"); }
 
  /* End of TODO */
@@ -205,30 +208,6 @@ yy::parser::symbol_type make_INT(const std::string &s, const location_type &loc)
   } catch (std::out_of_range const& ex) {
     ERROR("integer is out of range: " + s);
   }
-}
-
-yy::parser::symbol_type make_STRING(const std::string &s, const location_type &loc)
-{
-  std::string str = s.substr(0, s.length() - 1); // remove the last "
-  for (size_t i = 0; i < str.length(); ++i) {
-    if (str[i] == '\\') {
-      if (i + 1 >= str.length()) {
-        ERROR("invalid string literal");
-      }
-      char next_char = str[i + 1];
-      switch (next_char) {
-        case 'n': str[i] = '\n'; break;
-        case 't': str[i] = '\t'; break;
-        case 'r': str[i] = '\r'; break;
-        case '\\': str[i] = '\\'; break;
-        case '"': str[i] = '"'; break;
-        default:
-          ERROR("invalid escape sequence: \\" + std::string(1, next_char));
-      }
-      str.erase(i + 1, 1); // remove the escape character
-    }
-  }
-  return yy::parser::make_STRING(str, loc);
 }
 
 void TigerFrontendDriver::scan_begin() {
