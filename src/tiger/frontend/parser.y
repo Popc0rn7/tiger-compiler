@@ -118,7 +118,44 @@
 program: exp { drv.parse_result = new absyn::AbsynTree($1); }
 
 exp: NIL  { $$ = new absyn::NilExp(@$); }
+   | lvalue { $$ = new absyn::VarExp(@$, $1); }
+   | sequencing_exps { $$ = $1; }
+   | exp PLUS exp { $$ = new absyn::OpExp(@$, absyn::PLUS, $3); }
+   | exp MINUS exp { $$ = new absyn::OpExp(@$, absyn::MINUS, $3); }
+   | exp TIMES exp { $$ = new absyn::OpExp(@$, absyn::TIMES, $3); }
+   | exp DIVIDE exp { $$ = new absyn::OpExp(@$, absyn::DIVIDE, $3); }
 
+expseq: exp { $$ = new absyn::ExpList($1); }
+      | expseq COLON exp { $$ = $1->Prepend($3); }
+
+lvalue: ID { $$ = new absyn::VarExp(@$, new absyn::Var($1)); }
+      | lvalue DOT ID { $$ = new absyn::FieldVar(@$, $1, $3); }
+      | lvalue LBRACK exp RBRACK { $$ = new absyn::SubscriptVar(@$, $1, $3); }
+
+vardec: VAR ID EQ ty { $$ = new absyn::VarDec(@$, $2, $4, NULL); }
+
+tydec: tydec_one { $$ = new absyn::NameAndTyList($1); }
+     | tydec COMMA tydec_one { $$ = $1->Prepend($3); }
+
+tydec_one: TYPE ID EQ ty { $$ = new absyn::NameAndTy(@$, $2, $4); }
+
+tyfields: EMPTY { $$ = new absyn::FieldList(); }
+         | tyfields_nonempty { $$ = $1; }
+
+tyfields_nonempty: tyfield { $$ = new absyn::FieldList($1); }
+                 | tyfields_nonempty COMMA tyfield { $$ = $1->Prepend($3); }
+
+tyfield: ID COLON ID { $$ = new absyn::Field(@$, $1, $3); }
+
+ty: ID { $$ = new absyn::NameTy(@$, $1); }
+  | ARRAY OF ID { $$ = new absyn::ArrayTy(@$, $3); }
+  | LBRACE tyfields RBRACE { $$ = new absyn::RecordTy(@$, $2); }
+
+fundec: fundec_one { $$ = new absyn::FunctionDec(@$, new absyn::FunDecList($1)); }
+      | fundec fundec_one { $$ = $1->Prepend($3); }
+
+fundec_one: FUNCTION ID LPAREN tyfields RPAREN EQ LBRACE exp RBRACE { $$ = new absyn::FunDec(@$, $2, $4, $7, $9); }
+          | FUNCTION ID LPAREN tyfields RPAREN COLON ID EQ LBRACE exp RBRACE { $$ = new absyn::FunDec(@$, $2, $4, $7, $9); }
  /* End of TODO */
 
 %%
