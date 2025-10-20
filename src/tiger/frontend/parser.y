@@ -125,16 +125,19 @@ exp: NIL  { $$ = new absyn::NilExp(@$); }
    | exp TIMES exp { $$ = new absyn::OpExp(@$, absyn::TIMES, $3); }
    | exp DIVIDE exp { $$ = new absyn::OpExp(@$, absyn::DIVIDE, $3); }
 
-expseq: exp { $$ = new absyn::ExpList($1); }
-      | expseq COLON exp { $$ = $1->Prepend($3); }
+expseq: { $$ = new absyn::VoidExp(@$); }
+      | sequencing { $$ = new absyn::SeqExp(@$, $1); }
 
-actuals:
+actuals: { $$ = new absyn::ExpList(); }
+       | nonemptyactuals { $$ = $1; }
 
-nonemptyactuals:
+nonemptyactuals: exp { $$ = new absyn::ExpList($1); }
+               | nonemptyactuals COMMA exp { $$ = $1->Prepend($3); }
 
-sequencing:
+sequencing: LPAREN sequencing_exps RPAREN { $$ = $2 }
 
-sequencing_exps:
+sequencing_exps: exp { $$ = new absyn::ExpList(); }
+               | sequencing_exps SEMICOLON exp { $$ = $1->Prepend($3); }
 
 lvalue: ID { $$ = new absyn::VarExp(@$, new absyn::Var($1)); }
       | lvalue DOT ID { $$ = new absyn::FieldVar(@$, $1, $3); }
@@ -162,14 +165,19 @@ decs_nonempty_s: vardec { $$ = $1; }
 vardec: VAR ID ASSIGN exp { $$ = new absyn::VarDec(@$, $2, NULL, $4); }
       | VAR ID COLON ty ASSIGN exp { $$ = new absyn::VarDec(@$, $2, $4, $6); }
 
+rec : { $$ = new absyn::EFieldList(); }
+    | rec_nonempty { $$ = $1; }
+rec_nonempty: rec_one { $$ = new absyn::EFieldList($1); }
+            | rec_nonempty COMMA rec_one { $$ = $1->Prepend($3); }
 
+rec_one: ID EQ exp { $$ = new absyn::EField($1, $3); }
 
 tydec: tydec_one { $$ = new absyn::NameAndTyList($1); }
      | tydec tydec_one { $$ = $1->Prepend($2); }
 
-tydec_one: TYPE ID EQ ty { $$ = new absyn::NameAndTy(@$, $2, $4); }
+tydec_one: TYPE ID EQ ty { $$ = new absyn::NameAndTy($2, $4); }
 
-tyfields: EMPTY { $$ = new absyn::FieldList(); }
+tyfields: { $$ = new absyn::FieldList(); }
          | tyfields_nonempty { $$ = $1; }
 
 tyfields_nonempty: tyfield { $$ = new absyn::FieldList($1); }
@@ -181,10 +189,10 @@ ty: ID { $$ = new absyn::NameTy(@$, $1); }
   | ARRAY OF ID { $$ = new absyn::ArrayTy(@$, $3); }
   | LBRACE tyfields RBRACE { $$ = new absyn::RecordTy(@$, $2); }
 
-fundec: fundec_one { $$ = new absyn::FunctionDec(@$, new absyn::FunDecList($1)); }
-      | fundec fundec_one { $$ = $1->Prepend($3); }
+fundec: fundec_one { $$ = new absyn::FunDecList(@$, $1); }
+      | fundec fundec_one { $$ = $1->Prepend($2); }
 
-fundec_one: FUNCTION ID LPAREN tyfields RPAREN EQ LBRACE exp RBRACE { $$ = new absyn::FunDec(@$, $2, $4, $7, $9); }
+fundec_one: FUNCTION ID LPAREN tyfields RPAREN EQ LBRACE exp RBRACE { $$ = new absyn::FunDec(@$, $2, $4, NULL, $7); }
           | FUNCTION ID LPAREN tyfields RPAREN COLON ID EQ LBRACE exp RBRACE { $$ = new absyn::FunDec(@$, $2, $4, $7, $9); }
  /* End of TODO */
 
