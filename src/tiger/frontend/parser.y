@@ -128,14 +128,44 @@ exp: NIL  { $$ = new absyn::NilExp(@$); }
 expseq: exp { $$ = new absyn::ExpList($1); }
       | expseq COLON exp { $$ = $1->Prepend($3); }
 
+actuals:
+
+nonemptyactuals:
+
+sequencing:
+
+sequencing_exps:
+
 lvalue: ID { $$ = new absyn::VarExp(@$, new absyn::Var($1)); }
       | lvalue DOT ID { $$ = new absyn::FieldVar(@$, $1, $3); }
       | lvalue LBRACK exp RBRACK { $$ = new absyn::SubscriptVar(@$, $1, $3); }
 
-vardec: VAR ID EQ ty { $$ = new absyn::VarDec(@$, $2, $4, NULL); }
+one: lvalue {$$ = $1; }
+   | ID { $$ = new absyn::SimpleVar(@$, new absyn::Var($1)); }
+
+oneormore: one { $$ = $1; }
+          | oneormore DOT ID { $$ = new absyn::FieldVar(@$, $1, $3); }
+          | oneormore LBRACK exp RBRACK { $$ = new absyn::SubscriptVar(@$, $1, $3); }
+
+
+decs: { $$ = new absyn::DecList(); }
+    | decs_nonempty { $$ = $1 }
+
+
+decs_nonempty: decs_nonempty_s { $$ = new absyn::DecList($1); }
+             | decs_nonempty decs_nonempty_s { $$ = $1->Prepend($2); }
+
+decs_nonempty_s: vardec { $$ = $1; }
+               | tydec { $$ = new absyn::TypeDec(@$, $1); }
+               | fundec { $$ = new absyn::FunctionDec(@$, $1); }
+
+vardec: VAR ID ASSIGN exp { $$ = new absyn::VarDec(@$, $2, NULL, $4); }
+      | VAR ID COLON ty ASSIGN exp { $$ = new absyn::VarDec(@$, $2, $4, $6); }
+
+
 
 tydec: tydec_one { $$ = new absyn::NameAndTyList($1); }
-     | tydec COMMA tydec_one { $$ = $1->Prepend($3); }
+     | tydec tydec_one { $$ = $1->Prepend($2); }
 
 tydec_one: TYPE ID EQ ty { $$ = new absyn::NameAndTy(@$, $2, $4); }
 
