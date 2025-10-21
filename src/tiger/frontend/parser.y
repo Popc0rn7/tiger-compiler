@@ -133,9 +133,12 @@ exp: NIL  { $$ = new absyn::NilExp(@$); }
    | exp LE exp { $$ = new absyn::OpExp(@$, absyn::LE_OP, $1, $3); }
    | exp GT exp { $$ = new absyn::OpExp(@$, absyn::GT_OP, $1, $3); }
    | exp GE exp { $$ = new absyn::OpExp(@$, absyn::GE_OP, $1, $3); }
+   | exp AND exp { $$ = new absyn::OpExp(@$, absyn::AND_OP, $1, $3); }
+   | exp OR exp { $$ = new absyn::OpExp(@$, absyn::OR_OP, $1, $3); }
    | ID LBRACE rec RBRACE { $$ = new absyn::RecordExp(@$, $1, $3); }
    | ID LBRACK exp RBRACK OF exp { $$ = new absyn::ArrayExp(@$, $1, $3, $6); }
    | LPAREN expseq RPAREN { $$ = $2; }
+   | lvalue ASSIGN exp { $$ = new absyn::AssignExp(@$, $1, $3); }
    | IF exp THEN exp { $$ = new absyn::IfExp(@$, $2, $4, NULL); }
    | IF exp THEN exp ELSE exp { $$ = new absyn::IfExp(@$, $2, $4, $6); }
    | WHILE exp DO exp { $$ = new absyn::WhileExp(@$, $2, $4); }
@@ -145,7 +148,7 @@ exp: NIL  { $$ = new absyn::NilExp(@$); }
    | ARRAY OF ID ASSIGN exp { $$ = new absyn::ArrayExp(@$, $3, $5, NULL); }
 
 expseq: { $$ = new absyn::VoidExp(@$); }
-      | sequencing { $$ = new absyn::SeqExp(@$, $1); }
+      | sequencing_exps { $$ = new absyn::SeqExp(@$, $1); }
 
 actuals: { $$ = new absyn::ExpList(); }
        | nonemptyactuals { $$ = $1; }
@@ -186,6 +189,7 @@ vardec: VAR ID ASSIGN exp { $$ = new absyn::VarDec(@$, $2, NULL, $4); }
 
 rec : { $$ = new absyn::EFieldList(); }
     | rec_nonempty { $$ = $1; }
+
 rec_nonempty: rec_one { $$ = new absyn::EFieldList($1); }
             | rec_nonempty COMMA rec_one { $$ = $1->Prepend($3); }
 
@@ -211,8 +215,8 @@ ty: ID { $$ = new absyn::NameTy(@$, $1); }
 fundec: fundec_one { $$ = new absyn::FunDecList($1); }
       | fundec fundec_one { $$ = $1->Prepend($2); }
 
-fundec_one: FUNCTION ID LPAREN tyfields RPAREN EQ LBRACE exp RBRACE { $$ = new absyn::FunDec(@$, $2, $4, NULL, $8); }
-          | FUNCTION ID LPAREN tyfields RPAREN COLON ID EQ LBRACE exp RBRACE { $$ = new absyn::FunDec(@$, $2, $4, $7, $10); }
+fundec_one: FUNCTION ID LPAREN tyfields RPAREN EQ exp { $$ = new absyn::FunDec(@$, $2, $4, NULL, $7); }
+          | FUNCTION ID LPAREN tyfields RPAREN COLON ID EQ exp { $$ = new absyn::FunDec(@$, $2, $4, $7, $9); }
  /* End of TODO */
 
 %%
