@@ -96,7 +96,7 @@
 
  /* nonterminals */
 %nterm <absyn::Exp*> exp expseq
-%nterm <absyn::ExpList*> actuals nonemptyactuals sequencing sequencing_exps
+%nterm <absyn::ExpList*> actuals nonemptyactuals /*sequencing*/ sequencing_exps
 %nterm <absyn::Var*> lvalue /*one oneormore*/
 %nterm <absyn::DecList*> decs decs_nonempty
 %nterm <absyn::Dec*> decs_nonempty_s vardec
@@ -139,9 +139,8 @@ exp: NIL  { $$ = new absyn::NilExp(@$); }
    | exp OR exp { $$ = new absyn::OpExp(@$, absyn::OR_OP, $1, $3); }
    | ID LBRACE rec RBRACE { $$ = new absyn::RecordExp(@$, $1, $3); }
    | ID LBRACK exp RBRACK OF exp { $$ = new absyn::ArrayExp(@$, $1, $3, $6); }
-   | sequencing { $$ = new absyn::SeqExp(@$, $1); }
    | LPAREN exp RPAREN { $$ = $2; }
-   | LPAREN RPAREN { $$ = new absyn::VoidExp(@$); }
+   | LPAREN expseq RPAREN { $$ = $2; }
    | lvalue ASSIGN exp { $$ = new absyn::AssignExp(@$, $1, $3); }
    | IF exp THEN exp ELSE exp{ $$ = new absyn::IfExp(@$, $2, $4, $6); }
    | IF exp THEN exp { $$ = new absyn::IfExp(@$, $2, $4, NULL); }
@@ -160,7 +159,7 @@ actuals: { $$ = new absyn::ExpList(); }
 nonemptyactuals: exp { $$ = new absyn::ExpList($1); }
                | exp COMMA nonemptyactuals { $$ = $3->Prepend($1); }
 
-sequencing: LPAREN sequencing_exps RPAREN { $$ = $2; }
+// sequencing: LPAREN sequencing_exps RPAREN { $$ = $2; }
 
 sequencing_exps: exp { $$ = new absyn::ExpList($1); }
                | exp SEMICOLON sequencing_exps { $$ = $3->Prepend($1); }
