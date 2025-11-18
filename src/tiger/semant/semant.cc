@@ -1,3 +1,5 @@
+#include <set>
+
 #include "tiger/semant/semant.h"
 #include "tiger/absyn/absyn.h"
 
@@ -31,7 +33,7 @@ type::Ty *FieldVar::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv,
   }
   type::Ty *var_ty = ty->ActualTy();
   if (typeid(*var_ty) != typeid(type::RecordTy)) {
-    errormsg->Error(loc_, "record type required");
+    errormsg->Error(loc_, "not a record type");
     return type::IntTy::Instance();
   }
 
@@ -42,7 +44,7 @@ type::Ty *FieldVar::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv,
     }
   }
   
-  errormsg->Error(loc_, "undefined field %s", sym_->Name().data());
+  errormsg->Error(loc_, "field %s doesn't exist", sym_->Name().data());
   return type::IntTy::Instance();
 }
 
@@ -106,7 +108,7 @@ type::Ty *CallExp::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv,
   std::list<Exp *> args_list = args_->GetList();
   std::list<type::Ty *> formal_list = static_cast<env::FunEntry *>(func_entry)->formals_->GetList();
   if (args_list.size() != formal_list.size()) {
-    errormsg->Error(loc_, "number of arguments mismatch");
+    errormsg->Error(loc_, "param length mismatch in function %s", func_->Name().data());
     return type::VoidTy::Instance();
   }
   auto arg_it = args_list.begin();
@@ -119,7 +121,7 @@ type::Ty *CallExp::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv,
     }
 
     type::Ty *formal_ty = (*formal_it)->ActualTy();
-    if (typeid(*arg_ty) != typeid(*formal_ty)) {
+    if (!arg_ty->IsSameType(formal_ty)) {
       errormsg->Error((*arg_it)->loc_, "para type mismatch");
     }
   }
@@ -144,8 +146,8 @@ type::Ty *OpExp::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv,
     return type::IntTy::Instance();
   }
   else {
-    if (typeid(*left_ty) != typeid(*right_ty)) {
-      errormsg->Error(loc_, "incompatible types");
+    if (!left_ty->IsSameType(right_ty)) {
+      errormsg->Error(loc_, "same type required");
       return type::IntTy::Instance();
     }
     return left_ty;
@@ -157,7 +159,7 @@ type::Ty *RecordExp::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv,
   /* TODO: Put your lab4 code here */
   type::Ty *ty = tenv->Look(typ_);
   if (!ty) {
-    errormsg->Error(loc_, "type %s not defined", typ_->Name().data());
+    errormsg->Error(loc_, "undefined type %s", typ_->Name().data());
     return type::VoidTy::Instance();
   }
   
@@ -182,13 +184,24 @@ type::Ty *SeqExp::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv,
 type::Ty *AssignExp::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv,
                                 int labelcount, err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab4 code here */
+  // Check if the variable is readonly (e.g., for loop variable)
+  if (typeid(*var_) == typeid(SimpleVar)) {
+    env::EnvEntry *entry = venv->Look(static_cast<SimpleVar *>(var_)->sym_);
+    if (entry && typeid(*entry) == typeid(env::VarEntry)) {
+      if (static_cast<env::VarEntry *>(entry)->readonly_) {
+        errormsg->Error(var_->loc_, "loop variable can't be assigned");
+        return type::VoidTy::Instance();
+      }
+    }
+  }
+  
   type::Ty *var_ty = var_->SemAnalyze(venv, tenv, labelcount, errormsg);
   type::Ty *exp_ty = exp_->SemAnalyze(venv, tenv, labelcount, errormsg);
   if (!var_ty || !exp_ty) {
     errormsg->Error(var_->loc_, "undefined variable");
   }
-  if (typeid(*var_ty) != typeid(*exp_ty)) {
-    errormsg->Error(var_->loc_, "incompatible types");
+  if (!var_ty->ActualTy()->IsSameType(exp_ty->ActualTy())) {
+    errormsg->Error(var_->loc_, "unmatched assign exp");
   }
 
   return type::VoidTy::Instance();
@@ -205,8 +218,12 @@ type::Ty *IfExp::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv,
   type::Ty *then_ty = then_->SemAnalyze(venv, tenv, labelcount, errormsg);
   if (elsee_) {
     type::Ty *elsee_ty = elsee_->SemAnalyze(venv, tenv, labelcount, errormsg);
-    if (typeid(*elsee_ty) != typeid(*then_ty)) {
-      errormsg->Error(elsee_->loc_, "incompatible types");
+    if (!elsee_ty->IsSameType(then_ty)) {
+      errormsg->Error(elsee_->loc_, "then exp and else exp type mismatch");
+    }
+  } else {
+    if (typeid(*then_ty)!=typeid(type::VoidTy)) {
+      errormsg->Error(then_->loc_, "if-then exp's body must produce no value");
     }
   }
 
@@ -235,17 +252,17 @@ type::Ty *ForExp::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv,
   type::Ty *lo_ty = lo_->SemAnalyze(venv, tenv, labelcount, errormsg);
   type::Ty *hi_ty = hi_->SemAnalyze(venv, tenv, labelcount, errormsg);
   if (typeid(*lo_ty) != typeid(type::IntTy)) {
-    errormsg->Error(lo_->loc_, "integer required");
+    errormsg->Error(lo_->loc_, "for exp's range type is not integer");
   }
   if (typeid(*hi_ty) != typeid(type::IntTy)) {
-    errormsg->Error(hi_->loc_, "integer required");
+    errormsg->Error(hi_->loc_, "for exp's range type is not integer");
   }
   
   venv->BeginScope();
   venv->Enter(var_, new env::VarEntry(type::IntTy::Instance(), true));
   type::Ty *body_ty = body_->SemAnalyze(venv, tenv, labelcount + 1, errormsg);
   if (typeid(*body_ty) != typeid(type::VoidTy)) {
-    errormsg->Error(body_->loc_, "void type required");
+    errormsg->Error(body_->loc_, "for body must produce no value");
   }
   venv->EndScope();
 
@@ -256,7 +273,7 @@ type::Ty *BreakExp::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv,
                                int labelcount, err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab4 code here */
   if (labelcount == 0) {
-    errormsg->Error(loc_, "break statement not in loop");
+    errormsg->Error(loc_, "break is not inside any loop");
   }
   return type::VoidTy::Instance();
 }
@@ -285,7 +302,7 @@ type::Ty *ArrayExp::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv,
   /* TODO: Put your lab4 code here */
   type::Ty *ty = tenv->Look(typ_);
   if (!ty) {
-    errormsg->Error(loc_, "type %s not defined", typ_->Name().data());
+    errormsg->Error(loc_, "undefined type %s", typ_->Name().data());
     return type::VoidTy::Instance();
   }
   type::Ty *actual_ty = ty->ActualTy();
@@ -301,7 +318,7 @@ type::Ty *ArrayExp::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv,
     errormsg->Error(size_->loc_, "integer required");
   }
   type::ArrayTy *array_ty = static_cast<type::ArrayTy *>(actual_ty);
-  if (typeid(*init_ty) != typeid(*(array_ty->ty_))) {
+  if (!init_ty->IsSameType(array_ty->ty_)) {
     errormsg->Error(init_->loc_, "type mismatch");
   }
   return array_ty;
@@ -321,7 +338,7 @@ void FunctionDec::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv,
   for (FunDec *function : function_list) {
     env::EnvEntry *name_entry = venv->Look(function->name_);
     if (name_entry && typeid(*name_entry) == typeid(env::FunEntry)) {
-      errormsg->Error(function->loc_, "function %s already defined", function->name_->Name().data());
+      errormsg->Error(function->loc_, "two functions have the same name");
       continue;
     }
     
@@ -356,8 +373,8 @@ void FunctionDec::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv,
 
     type::Ty *result_ty = function->body_->SemAnalyze(venv, tenv, labelcount, errormsg);
     type::Ty *expected_result = static_cast<env::FunEntry *>(name_entry)->result_;
-    if (typeid(*result_ty) != typeid(*expected_result)) {
-      errormsg->Error(function->loc_, "incompatible return type");
+    if (!result_ty->IsSameType(expected_result)) {
+      errormsg->Error(function->loc_, "procedure returns value");
     }
     venv->EndScope();
   }
@@ -369,8 +386,14 @@ void VarDec::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv, int labelcount,
   type::Ty *init_ty = init_->SemAnalyze(venv, tenv, labelcount, errormsg);
   type::Ty *ty = tenv->Look(typ_);
 
-  if (ty && typeid(*ty) != typeid(init_ty)) {
-    errormsg->Error(loc_, "incompatible variable type");
+  if (ty) {
+    if (!ty->ActualTy()->IsSameType(init_ty->ActualTy())) {
+      errormsg->Error(loc_, "type and init type mismatch");
+    }
+  } else {
+    if (typeid(*init_ty) != typeid(type::VoidTy)) {
+      errormsg->Error(loc_, "init should not be nil without type specified");
+    }
   }
 
   venv->Enter(var_, new env::VarEntry(init_ty));
@@ -379,11 +402,65 @@ void VarDec::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv, int labelcount,
 void TypeDec::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv, int labelcount,
                          err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab4 code here */
-  // Fixme: recursive type definition
   std::list<NameAndTy *> name_and_ty_list_ = types_->GetList();
+  
+  // First pass: check for duplicate definitions and create placeholders
   for (NameAndTy *name_and_ty : name_and_ty_list_) {
-    type::Ty *ty = name_and_ty->ty_->SemAnalyze(tenv, errormsg);
-    tenv->Enter(name_and_ty->name_, ty);
+    if (tenv->Look(name_and_ty->name_)) {
+      errormsg->Error(name_and_ty->ty_->loc_, "two types have the same name");
+      continue;
+    }
+    // Create a NameTy placeholder (ty_ will be set in second pass)
+    type::NameTy *name_ty = new type::NameTy(name_and_ty->name_, nullptr);
+    tenv->Enter(name_and_ty->name_, name_ty);
+  }
+  
+  // Second pass: resolve type definitions and detect cycles
+  for (NameAndTy *name_and_ty : name_and_ty_list_) {
+    type::Ty *ty = tenv->Look(name_and_ty->name_);
+    if (!ty) continue; // Skip if duplicate definition
+    
+    type::NameTy *name_ty = static_cast<type::NameTy *>(ty);
+    
+    // Resolve the type definition
+    type::Ty *actual_ty = name_and_ty->ty_->SemAnalyze(tenv, errormsg);
+    
+    // Check for cycles: follow the type chain to see if we come back to this type
+    std::set<sym::Symbol *> visited;
+    type::Ty *current = actual_ty;
+    
+    while (type::NameTy *name_ty_check = dynamic_cast<type::NameTy *>(current)) {
+      if (name_ty_check->sym_ == name_and_ty->name_) {
+        // Found a cycle back to the original type
+        // Calculate error location: from first type to last type
+        if (!name_and_ty_list_.empty()) {
+          location_t first_loc = name_and_ty_list_.front()->ty_->loc_;
+          location_t last_loc = name_and_ty_list_.back()->ty_->loc_;
+          location_t error_loc(first_loc.begin, last_loc.end);
+          errormsg->Error(error_loc, "illegal type cycle");
+        }
+        break;
+      }
+      if (visited.count(name_ty_check->sym_)) {
+        break; // Already visited, avoid infinite loop
+      }
+      visited.insert(name_ty_check->sym_);
+      
+      // Look up the next type in the chain
+      type::Ty *next_ty = tenv->Look(name_ty_check->sym_);
+      if (!next_ty) break;
+      current = next_ty;
+      
+      // If it's already resolved, follow its ty_ field
+      if (type::NameTy *resolved = dynamic_cast<type::NameTy *>(current)) {
+        if (resolved->ty_) {
+          current = resolved->ty_;
+        }
+      }
+    }
+    
+    // Set the actual type
+    name_ty->ty_ = actual_ty;
   }
 }
 
@@ -391,7 +468,7 @@ type::Ty *NameTy::SemAnalyze(env::TEnvPtr tenv, err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab4 code here */
   type::Ty *ty = tenv->Look(name_);
   if (!ty) {
-    errormsg->Error(loc_, "type %s not defined", name_->Name().data());
+    errormsg->Error(loc_, "undefined type %s", name_->Name().data());
     return type::IntTy::Instance();
   }
   return new type::NameTy(name_, ty);
@@ -406,7 +483,7 @@ type::Ty *RecordTy::SemAnalyze(env::TEnvPtr tenv,
   for (Field *field : field_list) {
     type::Ty *field_type = tenv->Look(field->typ_);
     if (!field_type) {
-      errormsg->Error(field->loc_, "type %s not defined", field->typ_->Name().data());
+      errormsg->Error(field->loc_, "undefined type %s", field->typ_->Name().data());
     } else {
       type_field_list->Append(new type::Field{field->name_, field_type});
     }
@@ -419,7 +496,7 @@ type::Ty *ArrayTy::SemAnalyze(env::TEnvPtr tenv,
   /* TODO: Put your lab4 code here */
   type::Ty *ty = tenv->Look(array_);
   if (!ty) {
-    errormsg->Error(loc_, "type %s not defined", array_->Name().data());
+    errormsg->Error(loc_, "undefined type %s", array_->Name().data());
     return new type::ArrayTy{type::IntTy::Instance()};
   }
   return new type::ArrayTy{ty->ActualTy()};
