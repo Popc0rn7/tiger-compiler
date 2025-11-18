@@ -384,14 +384,18 @@ void VarDec::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv, int labelcount,
                         err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab4 code here */
   type::Ty *init_ty = init_->SemAnalyze(venv, tenv, labelcount, errormsg);
-  type::Ty *ty = tenv->Look(typ_);
+  type::Ty *ty = typ_ ? tenv->Look(typ_) : nullptr;
 
+  if (!init_ty) {
+    errormsg->Error(loc_, "undefined variable");
+    return;
+  }
   if (ty) {
     if (!ty->ActualTy()->IsSameType(init_ty->ActualTy())) {
       errormsg->Error(loc_, "type and init type mismatch");
     }
   } else {
-    if (typeid(*init_ty) != typeid(type::VoidTy)) {
+    if (typeid(*init_ty) == typeid(type::NilTy)) {
       errormsg->Error(loc_, "init should not be nil without type specified");
     }
   }
