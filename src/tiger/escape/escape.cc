@@ -106,15 +106,10 @@ void WhileExp::Traverse(esc::EscEnvPtr env, int depth) {
 
 void ForExp::Traverse(esc::EscEnvPtr env, int depth) {
   /* TODO: Put your lab 5 part 1 code here */
-  auto entry = env->Look(sym_);
-  if (entry) { // exist
-    if (entry->depth_ < depth) { // valid escape
-      entry->escape_ = true;
-    }
-  }
-  lo_->Traverse(env, depth+1);
-  hi_->Traverse(env, depth+1);
-  body_->Traverse(env, depth+1);
+  escape_ = false; // new define var does not escape
+  lo_->Traverse(env, depth);
+  hi_->Traverse(env, depth);
+  body_->Traverse(env, depth);
 }
 
 void BreakExp::Traverse(esc::EscEnvPtr env, int depth) {
@@ -124,21 +119,17 @@ void BreakExp::Traverse(esc::EscEnvPtr env, int depth) {
 
 void LetExp::Traverse(esc::EscEnvPtr env, int depth) {
   /* TODO: Put your lab 5 part 1 code here */
+  env->BeginScope();
   auto decs = decs_->GetList();
   for (auto dec : decs) {
     dec->Traverse(env, depth);
   }
-  body_->Traverse(env, depth);
+  body_->Traverse(env, depth+1);
+  env->EndScope();
 }
 
 void ArrayExp::Traverse(esc::EscEnvPtr env, int depth) {
   /* TODO: Put your lab 5 part 1 code here */
-  auto entry = env->Look(typ_);
-  if (entry) { // exist
-    if (entry->depth_ < depth) { // valid escape
-      entry->escape_ = true;
-    }
-  }
   size_->Traverse(env, depth);
   init_->Traverse(env, depth);
 }
@@ -155,13 +146,8 @@ void FunctionDec::Traverse(esc::EscEnvPtr env, int depth) {
 
 void VarDec::Traverse(esc::EscEnvPtr env, int depth) {
   /* TODO: Put your lab 5 part 1 code here */
-  auto entry = env->Look(typ_);
-  if (entry) { // exist
-    if (entry->depth_ < depth) { // valid escape
-      entry->escape_ = true;
-    }
-  }
   init_->Traverse(env, depth);
+  env->Enter(var_, new esc::EscapeEntry(depth, escape_));
 }
 
 void TypeDec::Traverse(esc::EscEnvPtr env, int depth) {
