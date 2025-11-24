@@ -15,14 +15,24 @@ void AbsynTree::Traverse(esc::EscEnvPtr env) {
 
 void SimpleVar::Traverse(esc::EscEnvPtr env, int depth) {
   /* TODO: Put your lab 5 part 1 code here */
+  // find the entry in the environment
+  auto entry = env->Look(sym_);
+  if (entry) { // exist
+    if (entry->depth_ < depth) { // valid escape
+      entry->escape_ = true;
+    }
+  }
 }
 
 void FieldVar::Traverse(esc::EscEnvPtr env, int depth) {
   /* TODO: Put your lab 5 part 1 code here */
+  var_->Traverse(env, depth);
 }
 
 void SubscriptVar::Traverse(esc::EscEnvPtr env, int depth) {
   /* TODO: Put your lab 5 part 1 code here */
+  var_->Traverse(env, depth);
+  subscript_->Traverse(env, depth);
 }
 
 void VarExp::Traverse(esc::EscEnvPtr env, int depth) {
