@@ -19,7 +19,7 @@ void SimpleVar::Traverse(esc::EscEnvPtr env, int depth) {
   auto entry = env->Look(sym_);
   if (entry) { // exist
     if (entry->depth_ < depth) { // valid escape
-      entry->escape_ = true;
+      *entry->escape_ = true;
     }
   }
 }
@@ -141,13 +141,23 @@ void VoidExp::Traverse(esc::EscEnvPtr env, int depth) {
 
 void FunctionDec::Traverse(esc::EscEnvPtr env, int depth) {
   /* TODO: Put your lab 5 part 1 code here */
+  auto fundecs = functions_->GetList();
+  for (auto fundec : fundecs) {
+    env->BeginScope();
+    auto params = fundec->params_->GetList();
+    for (auto param : params) {
+      env->Enter(param->name_, new esc::EscapeEntry(depth, &param->escape_));
+    }
+    fundec->body_->Traverse(env, depth+1);
+    env->EndScope();
+  }
   return;
 }
 
 void VarDec::Traverse(esc::EscEnvPtr env, int depth) {
   /* TODO: Put your lab 5 part 1 code here */
   init_->Traverse(env, depth);
-  env->Enter(var_, new esc::EscapeEntry(depth, escape_));
+  env->Enter(var_, new esc::EscapeEntry(depth, &escape_));
 }
 
 void TypeDec::Traverse(esc::EscEnvPtr env, int depth) {
