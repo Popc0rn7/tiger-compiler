@@ -57,13 +57,6 @@ void StringExp::Traverse(esc::EscEnvPtr env, int depth) {
 
 void CallExp::Traverse(esc::EscEnvPtr env, int depth) {
   /* TODO: Put your lab 5 part 1 code here */
-  auto entry = env->Look(func_);
-  if (entry) { // exist
-    if (entry->depth_ < depth) { // valid escape
-      entry->escape_ = true;
-    }
-  }
-  
   auto args = args_->GetList();
   for (auto arg : args) {
     arg->Traverse(env, depth);
@@ -78,6 +71,10 @@ void OpExp::Traverse(esc::EscEnvPtr env, int depth) {
 
 void RecordExp::Traverse(esc::EscEnvPtr env, int depth) {
   /* TODO: Put your lab 5 part 1 code here */
+  auto fields = fields_->GetList();
+  for (auto field : fields) {
+    field->exp_->Traverse(env, depth);
+  }
 }
 
 void SeqExp::Traverse(esc::EscEnvPtr env, int depth) {
