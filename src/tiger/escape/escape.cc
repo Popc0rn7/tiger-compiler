@@ -95,7 +95,9 @@ void IfExp::Traverse(esc::EscEnvPtr env, int depth) {
   /* TODO: Put your lab 5 part 1 code here */
   test_->Traverse(env, depth);
   then_->Traverse(env, depth);
-  elsee_->Traverse(env, depth);
+  if (elsee_) {
+    elsee_->Traverse(env, depth);
+  }
 }
 
 void WhileExp::Traverse(esc::EscEnvPtr env, int depth) {
@@ -106,7 +108,7 @@ void WhileExp::Traverse(esc::EscEnvPtr env, int depth) {
 
 void ForExp::Traverse(esc::EscEnvPtr env, int depth) {
   /* TODO: Put your lab 5 part 1 code here */
-  escape_ = false; // new define var does not escape
+  escape_ = false; // var_ always inside loop
   lo_->Traverse(env, depth);
   hi_->Traverse(env, depth);
   body_->Traverse(env, depth);
@@ -121,10 +123,10 @@ void LetExp::Traverse(esc::EscEnvPtr env, int depth) {
   /* TODO: Put your lab 5 part 1 code here */
   env->BeginScope();
   auto decs = decs_->GetList();
-  for (auto dec : decs) {
+  for (auto &dec : decs) {
     dec->Traverse(env, depth);
   }
-  body_->Traverse(env, depth+1);
+  body_->Traverse(env, depth);
   env->EndScope();
 }
 
@@ -145,8 +147,9 @@ void FunctionDec::Traverse(esc::EscEnvPtr env, int depth) {
   for (auto fundec : fundecs) {
     env->BeginScope();
     auto params = fundec->params_->GetList();
-    for (auto param : params) {
-      env->Enter(param->name_, new esc::EscapeEntry(depth, &param->escape_));
+    for (auto &param : params) {
+      param->escape_ = false;
+      env->Enter(param->name_, new esc::EscapeEntry(depth+1, &param->escape_));
     }
     fundec->body_->Traverse(env, depth+1);
     env->EndScope();
@@ -157,6 +160,7 @@ void FunctionDec::Traverse(esc::EscEnvPtr env, int depth) {
 void VarDec::Traverse(esc::EscEnvPtr env, int depth) {
   /* TODO: Put your lab 5 part 1 code here */
   init_->Traverse(env, depth);
+  escape_ = false;
   env->Enter(var_, new esc::EscapeEntry(depth, &escape_));
 }
 
