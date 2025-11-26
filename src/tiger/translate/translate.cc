@@ -95,6 +95,10 @@ tr::ValAndTy *AbsynTree::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
 void TypeDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv, tr::Level *level,
                         err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  for (auto type : types_->GetList()) {
+    type::Ty *ty = type->ty_->Translate(tenv, errormsg);
+    tenv->Enter(type->name_, ty->ActualTy());
+  }
 }
 
 void FunctionDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
@@ -109,15 +113,37 @@ void VarDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv, tr::Level *level,
 
 type::Ty *NameTy::Translate(env::TEnvPtr tenv, err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  type::Ty *ty = tenv->Look(name_);
+  if (!ty) {
+    errormsg->Error(loc_, "undefined type %s", name_->Name().data());
+    return type::IntTy::Instance();
+  }
+  return ty;
 }
 
 type::Ty *RecordTy::Translate(env::TEnvPtr tenv,
                               err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  type::FieldList *type_field_list = new type::FieldList();
+  for (auto field : record_->GetList()) {
+    type::Ty *field_type = tenv->Look(field->typ_);
+    if (!field_type) {
+      errormsg->Error(field->loc_, "undefined type %s", field->typ_->Name().data());
+    } else {
+      type_field_list->Append(new type::Field{field->name_, field_type});
+    }
+  }
+  return new type::RecordTy(type_field_list);
 }
 
 type::Ty *ArrayTy::Translate(env::TEnvPtr tenv, err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  type::Ty *ty = tenv->Look(array_);
+  if (!ty) {
+    errormsg->Error(loc_, "undefined type %s", array_->Name().data());
+    return new type::ArrayTy{type::IntTy::Instance()};
+  }
+  return new type::ArrayTy{ty->ActualTy()};
 }
 
 tr::ValAndTy *SimpleVar::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
