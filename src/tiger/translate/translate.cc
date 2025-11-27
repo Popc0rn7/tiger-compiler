@@ -16,6 +16,14 @@ extern frame::RegManager *reg_manager;
 extern llvm::IRBuilder<> *ir_builder;
 extern llvm::Module *ir_module;
 
+llvm::Value *get_register_value(std::string reg_name) {
+  return ir_builder->CreateCall(
+      llvm::InlineAsm::get(
+          llvm::FunctionType::get(ir_builder->getInt64Ty(), {}, false),
+          "movq %" + reg_name + ", $0", "=r", true),
+      {});
+}
+
 namespace tr {
 
 // The actual value is initialized in ProgTr::Translate.
@@ -150,6 +158,29 @@ tr::ValAndTy *SimpleVar::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                    tr::Level *level,
                                    err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  env::EnvEntry *entry = venv->Look(sym_);
+  if (!entry) {
+    errormsg->Error(loc_, "undefined variable %s", sym_->Name().data());
+    return nullptr;
+  }
+
+  auto var_entry = static_cast<env::VarEntry *>(entry);
+  auto access_level = var_entry->access_->level_;
+  auto frame_access = var_entry->access_->access_;
+
+  // Fixme: can I really do it?
+  llvm::Value *rbp = get_register_value("rbp");
+  while (access_level != level) {
+    // get rbp from static link
+    frame::Access *static_link = level->frame_->Formals()->front();
+    llvm::Value *outer_rbp_ptr = static_link->ToLLVMVal(rbp);
+    rbp = ir_builder->CreateLoad(ir_builder->getInt64Ty(), ir_builder->CreateIntToPtr(outer_rbp_ptr, ir_builder->getInt64Ty()));
+    // level up
+    level = level->parent_;
+  }
+
+  llvm::Value *value = frame_access->ToLLVMVal(rbp);
+  return new tr::ValAndTy(value, var_entry->ty_->ActualTy());
 }
 
 tr::ValAndTy *FieldVar::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
@@ -174,18 +205,21 @@ tr::ValAndTy *NilExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                 tr::Level *level,
                                 err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  return new tr::ValAndTy(nullptr, type::NilTy::Instance());
 }
 
 tr::ValAndTy *IntExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                 tr::Level *level,
                                 err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  return new tr::ValAndTy(ir_builder->getInt64(val_), type::IntTy::Instance());
 }
 
 tr::ValAndTy *StringExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                    tr::Level *level,
                                    err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  return new tr::ValAndTy(ir_builder->CreateGlobalStringPtr(str_), type::StringTy::Instance());
 }
 
 tr::ValAndTy *CallExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
@@ -258,6 +292,7 @@ tr::ValAndTy *VoidExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                  tr::Level *level,
                                  err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  return new tr::ValAndTy(nullptr, type::VoidTy::Instance());
 }
 
 } // namespace absyn
