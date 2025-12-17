@@ -12,17 +12,11 @@
 #include "tiger/env/env.h"
 #include "tiger/errormsg/errormsg.h"
 
+#include <vector>
+
 extern frame::RegManager *reg_manager;
 extern llvm::IRBuilder<> *ir_builder;
 extern llvm::Module *ir_module;
-
-llvm::Value *get_register_value(std::string reg_name) {
-  return ir_builder->CreateCall(
-      llvm::InlineAsm::get(
-          llvm::FunctionType::get(ir_builder->getInt64Ty(), {}, false),
-          "movq %" + reg_name + ", $0", "=r", true),
-      {});
-}
 
 namespace tr {
 
@@ -105,26 +99,144 @@ void TypeDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv, tr::Level *level,
   /* TODO: Put your lab5 code here */
   for (auto type : types_->GetList()) {
     type::Ty *ty = type->ty_->Translate(tenv, errormsg);
-    tenv->Enter(type->name_, ty->ActualTy());
+    tenv->Enter(type->name_, ty);
   }
+  // Fixme: 实现递归定义处理
 }
 
 void FunctionDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                             tr::Level *level, err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  // 保存当前基本块，用于后续恢复
+  llvm::BasicBlock *current_bb = ir_builder->GetInsertBlock();
+
+  for (auto function : functions_->GetList()) {
+    tenv->BeginScope();
+    venv->BeginScope();
+
+    std::string funName = function->name_->Name();
+
+    // 1. 创建函数类型和参数类型列表
+    type::TyList *formal_tys = function->params_->MakeFormalTyList(tenv, errormsg);
+    type::Ty *result_ty = function->result_ ? tenv->Look(function->result_) : type::VoidTy::Instance();
+    
+    // 2. 构建LLVM函数类型（只需要static_link参数）
+    std::vector<llvm::Type *> formals_tys;
+    formals_tys.push_back(ir_builder->getInt64Ty());  // static_link (唯一参数)
+    for (auto param : function->params_->GetList()) {
+      formals_tys.push_back(param->ty_->GetLLVMType());
+    }
+
+    llvm::FunctionType *func_type = llvm::FunctionType::get(
+        result_ty->GetLLVMType(), formals_tys, false);
+    llvm::Function *func = llvm::Function::Create(
+        func_type, llvm::Function::ExternalLinkage, funName, ir_module);
+
+    // 3. 创建新Level和Frame
+    std::list<bool> escaped_formals;
+    escaped_formals.push_back(true);  // static_link (第一个参数)
+    for (auto param : function->params_->GetList()) {
+      escaped_formals.push_back(true);  // 函数参数都标记为逃逸
+    }
+    tr::Level *func_level = new tr::Level(
+        frame::NewFrame(temp::LabelFactory::NamedLabel(funName), escaped_formals), 
+        level);
+
+    // 4. 创建FunEntry并保存func和func_type
+    auto funcEntry = new env::FunEntry(func_level, formal_tys, result_ty, func_type, func);
+    funcEntry->func_ = func;
+    funcEntry->func_type_ = func_type;
+    venv->Enter(function->name_, funcEntry);
+
+    // 5. 创建函数入口基本块
+    llvm::BasicBlock *entry_bb = llvm::BasicBlock::Create(
+        ir_builder->getContext(), funName, func);
+    ir_builder->SetInsertPoint(entry_bb);
+
+    // 6. 处理函数参数（第一个参数是static_link）
+    current_offset = 0;
+    auto param_it = function->params_->GetList().begin();
+    auto arg_it = func->arg_begin();
+    auto frame_access_it = func_level->frame_->Formals()->begin();
+    
+    // 7. 使用tiger.allocai分配栈空间并存储静态链
+    llvm::Value *static_link = &*arg_it;
+    llvm::Value *static_link_ptr = ir_builder->CreateCall(
+        TigerIntrinsics[TIGER_ALLOCAI],
+        {ir_builder->getInt64(8), ir_builder->getInt64(current_offset)});
+    ir_builder->CreateStore(static_link, static_link_ptr);
+
+    // 跳过 static_link（第一个元素）
+    ++arg_it;
+    ++frame_access_it;
+    ++param_it;
+    current_offset += 8;
+
+    while (arg_it != func->arg_end()) {
+      // 先创建 VarEntry，使用 frame 中对应的 Access
+      venv->Enter((*param_it)->name_, new env::VarEntry(
+          new tr::Access(func_level, *frame_access_it),
+          (*param_it)->ty_->Translate(tenv, errormsg)));
+      
+      // 然后分配栈空间并存储参数值
+      llvm::Value *param_ptr = ir_builder->CreateCall(
+          TigerIntrinsics[TIGER_ALLOCAI],
+          {ir_builder->getInt64(8), ir_builder->getInt64(current_offset)});
+      llvm::Value *param_val = &*llvm_param_it;
+      ir_builder->CreateStore(param_val, param_ptr);
+      
+      ++param_it;
+      ++llvm_param_it;
+      ++frame_access_it;
+      current_offset += 8;
+    }
+
+    // 9. 翻译函数体
+    tr::ValAndTy *ret_val_ty = function->body_->Translate(venv, tenv, func_level, errormsg);
+
+    // 10. 处理返回值
+    llvm::Value *result_val = ret_val_ty ? ret_val_ty->val_ : nullptr;
+    
+    if (result_ty->IsSameType(type::VoidTy::Instance())) {
+      // void函数，直接返回
+      ir_builder->CreateRetVoid();
+    } else {
+      // 非void函数，处理返回值
+      if (result_val && result_val->getType() == llvm::Type::getInt1Ty(ir_builder->getContext())) {
+        // 将bool类型扩展为int32
+        result_val = ir_builder->CreateZExt(
+            result_val, llvm::Type::getInt32Ty(ir_builder->getContext()));
+      }
+      
+      llvm::Value *ret_val = result_val;
+      if (ret_val && ret_val->getType()->isPointerTy() &&
+          !ret_val->getType()->getPointerElementType()->isStructTy()) {
+        // 如果返回值是指针但不是结构体，需要加载其值
+        ret_val = ir_builder->CreateLoad(
+            ret_val->getType()->getPointerElementType(), ret_val);
+      }
+      
+      ir_builder->CreateRet(ret_val);
+    }
+
+    tenv->EndScope();
+    venv->EndScope();
+
+    ir_builder->SetInsertPoint(current_bb);
+  }
 }
 
 void VarDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv, tr::Level *level,
                        err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+
 }
 
 type::Ty *NameTy::Translate(env::TEnvPtr tenv, err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
   type::Ty *ty = tenv->Look(name_);
   if (!ty) {
-    errormsg->Error(loc_, "undefined type %s", name_->Name().data());
-    return type::IntTy::Instance();
+    return nullptr;
   }
   return ty;
 }
@@ -136,7 +248,7 @@ type::Ty *RecordTy::Translate(env::TEnvPtr tenv,
   for (auto field : record_->GetList()) {
     type::Ty *field_type = tenv->Look(field->typ_);
     if (!field_type) {
-      errormsg->Error(field->loc_, "undefined type %s", field->typ_->Name().data());
+      return nullptr;
     } else {
       type_field_list->Append(new type::Field{field->name_, field_type});
     }
@@ -148,10 +260,9 @@ type::Ty *ArrayTy::Translate(env::TEnvPtr tenv, err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
   type::Ty *ty = tenv->Look(array_);
   if (!ty) {
-    errormsg->Error(loc_, "undefined type %s", array_->Name().data());
-    return new type::ArrayTy{type::IntTy::Instance()};
+    return nullptr;
   }
-  return new type::ArrayTy{ty->ActualTy()};
+  return new type::ArrayTy(ty->ActualTy());
 }
 
 tr::ValAndTy *SimpleVar::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
@@ -168,8 +279,8 @@ tr::ValAndTy *SimpleVar::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   auto access_level = var_entry->access_->level_;
   auto frame_access = var_entry->access_->access_;
 
-  // Fixme: can I really do it?
-  llvm::Value *rbp = get_register_value("rbp");
+  // Fixme: does it work?
+  llvm::Value *rbp = ir_builder->CreateCall(TigerIntrinsics[TIGER_READSP], {});
   while (access_level != level) {
     // get rbp from static link
     frame::Access *static_link = level->frame_->Formals()->front();
@@ -238,18 +349,63 @@ tr::ValAndTy *RecordExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                    tr::Level *level,
                                    err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  type::Ty *ty = tenv->Look(typ_);
+  type::RecordTy *record_ty = static_cast<type::RecordTy *>(ty);
+
+  llvm::Value *record_size = llvm::ConstantInt::get(ir_builder->getInt32Ty(), 8 * record_ty->fields_->GetList().size());
+  llvm::Value *record_address = ir_builder->CreateCall(TigerIntrinsics[ALLOC_RECORD], {record_size});
+  llvm::Value *record_ptr = ir_builder->CreateIntToPtr(record_addr, ir_builder->getPtrTy());
+
+  std::vector<std::pair<llvm::Value *, llvm::Type *>> field_val_tys;
+  for (size_t i = 0; i < fields_->GetList().size(); i++) {
+    auto efield = fields_->GetList()[i];
+    tr::ValAndTy *efield_val_ty = efield->exp_->Translate(venv, tenv, level, errormsg);
+    llvm::Value* efield_val = efield_val_ty->val_;
+    field_val_tys.push_back({efield_val_ty->val_, efield_val_ty->ty_->GetLLVMType()});
+
+    if (efield_val->getType()->isPointerTy()) {
+      efield_val = ir_builder->CreateLoad(efield_val->getType()->getPointerElementType(), efield_val);
+    }
+
+    llvm::Value* field_ptr = ir_builder->CreateStructGEP(record_ty->GetLLVMType()->getPointerElementType(), record_ptr, i);
+
+    ir_builder->CreateStore(efield_val, field_ptr);
+  }
+
+  llvm::Value* sp = ir_builder->CreateCall(TigerIntrinsics[TIGER_READSP], {});
+  // Fixme: How to locate stack offset
+  llvm::Value* offset = llvm::ConstantInt::get(ir_builder->getInt32Ty(), level->frame_->offset_);
+  llvm::Value* record_sp = ir_builder->CreateAdd(sp, offset);
+  ir_builder->CreateStore(record_sp, ir_builder->CreateStructGEP(record_ty->GetLLVMType()->getPointerElementType(), record_ptr, 0));
+  return new tr::ValAndTy(record_ptr, record_ty);
 }
 
 tr::ValAndTy *SeqExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                 tr::Level *level,
                                 err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  tr::ValAndTy *last_val_ty = nullptr;
+  for (auto exp : seq_->GetList()) {
+    last_val_ty = exp->Translate(venv, tenv, level, errormsg);
+  }
+  return last_val_ty;
 }
 
 tr::ValAndTy *AssignExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                    tr::Level *level,
                                    err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  tr::ValAndTy *var_val_ty = var_->Translate(venv, tenv, level, errormsg);
+  tr::ValAndTy *exp_val_ty = exp_->Translate(venv, tenv, level, errormsg);
+
+  llvm::Value *var_val = var_val_ty->val_;
+  llvm::Value *exp_val = exp_val_ty->val_;
+  if (exp_val->getType()->isPointerTy()) {
+    exp_val = ir_builder->CreateLoad(exp_val->getType()->getPointerElementType(), exp_val);
+  }
+
+  ir_builder->CreateStore(exp_val, var_val);
+  return new tr::ValAndTy(nullptr, type::VoidTy::Instance());
 }
 
 tr::ValAndTy *IfExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
@@ -274,18 +430,51 @@ tr::ValAndTy *BreakExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                   tr::Level *level,
                                   err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  return new tr::ValAndTy(nullptr, type::VoidTy::Instance());
 }
 
 tr::ValAndTy *LetExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                 tr::Level *level,
                                 err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  venv->BeginScope();
+  tenv->BeginScope();
+
+  for (auto dec : decs_->GetList()) {
+      dec->Translate(venv, tenv, level, errormsg);
+  }
+  tr::ValAndTy *body_val_ty = body_->Translate(venv, tenv, level, errormsg);
+
+  venv->EndScope();
+  tenv->EndScope();
+
+  return body_val_ty;
 }
 
 tr::ValAndTy *ArrayExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                   tr::Level *level,
                                   err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  type::Ty *ty = tenv->Look(typ_);
+  type::ArrayTy *array_ty = static_cast<type::ArrayTy *>(ty);
+
+  tr::ValAndTy *size_val_ty = size_->Translate(venv, tenv, level, errormsg);
+  llvm::Value *size_val_ptr = size_val_ty->val_;
+  llvm::Value *size_val = nullptr;
+  if (size_val_ptr->getType()->isPointerTy()) {
+    size_val = ir_builder->CreateLoad(ir_builder->getInt64Ty(), size_val_ptr);
+  }
+
+  tr::ValAndTy *init_val_ty = init_->Translate(venv, tenv, level, errormsg);
+  llvm::Value *init_val_ptr = init_val_ty->val_;
+  llvm::Value *init_val = nullptr;
+  if (init_val_ptr->getType()->isPointerTy()) {
+    init_val = ir_builder->CreateLoad(init_val_ptr->getType()->getPointerElementType(), init_val_ptr);
+  }
+
+  llvm::Value *array_address = ir_builder->CreateCall(TigerIntrinsics[INIT_ARRAY], {size_value, init_val});
+  llvm::Value *array_ptr = ir_builder->CreateIntToPtr(array_address, ir_builder->getPtrTy());
+  return new tr::ValAndTy(array_ptr, array_ty);
 }
 
 tr::ValAndTy *VoidExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
