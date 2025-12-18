@@ -451,6 +451,147 @@ tr::ValAndTy *OpExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                tr::Level *level,
                                err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  // 先翻译 left（所有操作都需要）
+  tr::ValAndTy *left_val_ty = left_->Translate(venv, tenv, level, errormsg);
+  llvm::Value *left_val = left_val_ty->val_;
+  
+  // 处理 left 的值（如果是指针，需要加载）
+  if (left_val->getType()->isPointerTy()) {
+    left_val = ir_builder->CreateLoad(left_val->getType()->getPointerElementType(), left_val);
+  }
+  
+  // 对于 AND 和 OR，需要短路求值，特殊处理
+  if (oper_ == absyn::AND_OP || oper_ == absyn::OR_OP) {
+    // 获取当前函数和基本块
+    llvm::Function *current_func = ir_builder->GetInsertBlock()->getParent();
+    llvm::BasicBlock *current_bb = ir_builder->GetInsertBlock();
+    
+    // 将 left_val 转换为 i1 类型用于条件分支（如果是 i32，需要与 0 比较）
+    llvm::Value *left_cond = left_val;
+    if (left_val->getType() == ir_builder->getInt32Ty()) {
+      // i32 类型：与 0 比较，非零为 true
+      left_cond = ir_builder->CreateICmpNE(left_val, ir_builder->getInt32(0));
+    } else if (left_val->getType()->isPointerTy()) {
+      // 指针类型：与 null 比较
+      left_cond = ir_builder->CreateICmpNE(
+          ir_builder->CreatePtrToInt(left_val, ir_builder->getInt64Ty()),
+          ir_builder->getInt64(0));
+    }
+    
+    // 创建基本块
+    llvm::BasicBlock *right_bb = llvm::BasicBlock::Create(
+        ir_builder->getContext(), "op_right", current_func);
+    llvm::BasicBlock *result_bb = llvm::BasicBlock::Create(
+        ir_builder->getContext(), "op_result", current_func);
+    
+    if (oper_ == absyn::AND_OP) {
+      // AND: 如果 left 是 false，直接跳到 result_bb（返回 false/0）
+      //      如果 left 是 true，跳到 right_bb（计算 right）
+      ir_builder->CreateCondBr(left_cond, right_bb, result_bb);
+      
+      // right_bb: 计算 right 的值
+      ir_builder->SetInsertPoint(right_bb);
+      tr::ValAndTy *right_val_ty = right_->Translate(venv, tenv, level, errormsg);
+      llvm::Value *right_val = right_val_ty->val_;
+      if (right_val->getType()->isPointerTy()) {
+        right_val = ir_builder->CreateLoad(
+            right_val->getType()->getPointerElementType(), right_val);
+      }
+      // 将 right 的值转换为 i32
+      if (right_val->getType() == ir_builder->getInt1Ty()) {
+        right_val = ir_builder->CreateZExt(right_val, ir_builder->getInt32Ty());
+      } else if (right_val->getType() != ir_builder->getInt32Ty()) {
+        // 如果不是 i32，转换为 i32（用于 phi 节点）
+        right_val = ir_builder->CreateIntCast(right_val, ir_builder->getInt32Ty(), true);
+      }
+      ir_builder->CreateBr(result_bb);
+      
+      // result_bb: 使用 phi 节点合并两个路径的值
+      ir_builder->SetInsertPoint(result_bb);
+      llvm::PHINode *phi = ir_builder->CreatePHI(ir_builder->getInt32Ty(), 2, "and_result");
+      phi->addIncoming(ir_builder->getInt32(0), current_bb);  // left 是 false，返回 0
+      phi->addIncoming(right_val, right_bb);                  // left 是 true，返回 right 的值
+      
+      return new tr::ValAndTy(phi, type::IntTy::Instance());
+      
+    } else if (oper_ == absyn::OR_OP) {
+      // OR: 如果 left 是 true，直接跳到 result_bb（返回 true/1）
+      //     如果 left 是 false，跳到 right_bb（计算 right）
+      ir_builder->CreateCondBr(left_cond, result_bb, right_bb);
+      
+      // right_bb: 计算 right 的值
+      ir_builder->SetInsertPoint(right_bb);
+      tr::ValAndTy *right_val_ty = right_->Translate(venv, tenv, level, errormsg);
+      llvm::Value *right_val = right_val_ty->val_;
+      if (right_val->getType()->isPointerTy()) {
+        right_val = ir_builder->CreateLoad(
+            right_val->getType()->getPointerElementType(), right_val);
+      }
+      // 将 right 的值转换为 i32
+      if (right_val->getType() == ir_builder->getInt1Ty()) {
+        right_val = ir_builder->CreateZExt(right_val, ir_builder->getInt32Ty());
+      } else if (right_val->getType() != ir_builder->getInt32Ty()) {
+        right_val = ir_builder->CreateIntCast(right_val, ir_builder->getInt32Ty(), true);
+      }
+      ir_builder->CreateBr(result_bb);
+      
+      // result_bb: 使用 phi 节点合并两个路径的值
+      ir_builder->SetInsertPoint(result_bb);
+      llvm::PHINode *phi = ir_builder->CreatePHI(ir_builder->getInt32Ty(), 2, "or_result");
+      // 将 left 的值转换为 i32
+      llvm::Value *left_i32 = left_val;
+      if (left_val->getType() == ir_builder->getInt1Ty()) {
+        left_i32 = ir_builder->CreateZExt(left_val, ir_builder->getInt32Ty());
+      } else if (left_val->getType() != ir_builder->getInt32Ty()) {
+        left_i32 = ir_builder->CreateIntCast(left_val, ir_builder->getInt32Ty(), true);
+      }
+      // 如果 left 是 true，返回 1（非零值），否则返回 right 的值
+      llvm::Value *left_true = ir_builder->getInt32(1);
+      phi->addIncoming(left_true, current_bb);  // left 是 true，返回 1
+      phi->addIncoming(right_val, right_bb);     // left 是 false，返回 right 的值
+      
+      return new tr::ValAndTy(phi, type::IntTy::Instance());
+    }
+  }
+  
+  // 其他操作：需要翻译 right
+  tr::ValAndTy *right_val_ty = right_->Translate(venv, tenv, level, errormsg);
+  llvm::Value *right_val = right_val_ty->val_;
+  if (right_val->getType()->isPointerTy()) {
+    right_val = ir_builder->CreateLoad(right_val->getType()->getPointerElementType(), right_val);
+  }
+
+  switch (oper_) {
+    case absyn::PLUS_OP:
+      return new tr::ValAndTy(ir_builder->CreateAdd(left_val, right_val), type::IntTy::Instance());
+    case absyn::MINUS_OP:
+      return new tr::ValAndTy(ir_builder->CreateSub(left_val, right_val), type::IntTy::Instance());
+    case absyn::TIMES_OP:
+      return new tr::ValAndTy(ir_builder->CreateMul(left_val, right_val), type::IntTy::Instance());
+    case absyn::DIVIDE_OP:
+      return new tr::ValAndTy(ir_builder->CreateSDiv(left_val, right_val), type::IntTy::Instance());
+    case absyn::NEQ_OP:
+      return new tr::ValAndTy(ir_builder->CreateICmpNE(left_val, right_val), type::IntTy::Instance());
+    case absyn::LT_OP:
+      return new tr::ValAndTy(ir_builder->CreateICmpLT(left_val, right_val), type::IntTy::Instance());
+    case absyn::LE_OP:
+      return new tr::ValAndTy(ir_builder->CreateICmpLE(left_val, right_val), type::IntTy::Instance());
+    case absyn::GT_OP:
+      return new tr::ValAndTy(ir_builder->CreateICmpGT(left_val, right_val), type::IntTy::Instance());
+    case absyn::GE_OP:
+      return new tr::ValAndTy(ir_builder->CreateICmpGE(left_val, right_val), type::IntTy::Instance());
+    case absyn::EQ_OP:
+      if (left_val_ty->ty_->IsSameType(type::NilTy::Instance()) || right_val_ty->ty_->IsSameType(type::NilTy::Instance())) {
+        // Fixme: 如何处理 nil 的比较
+        return new tr::ValAndTy(ir_builder->CreateICmpEQ(left_val, right_val), type::IntTy::Instance());
+      } else if (left_val_ty->ty_->IsSameType(type::StringTy::Instance()) && right_val_ty->ty_->IsSameType(type::StringTy::Instance())) {
+        return new tr::ValAndTy(ir_builder->CreateCall(TigerIntrinsics[STRING_EQUAL], {left_val, right_val}), type::IntTy::Instance());
+      } else {
+        return new tr::ValAndTy(ir_builder->CreateICmpEQ(left_val, right_val), type::IntTy::Instance());
+      }
+    default:
+      return nullptr;
+  }
 }
 
 tr::ValAndTy *RecordExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
