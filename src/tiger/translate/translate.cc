@@ -329,20 +329,17 @@ tr::ValAndTy *FieldVar::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                   err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
   tr::ValAndTy *var_val_ty = var_->Translate(venv, tenv, level, errormsg);
-  type::RecordTy *record_ty = static_cast<type::RecordTy *>(var_val_ty->ty_);
+  type::RecordTy *record_ty = static_cast<type::RecordTy *>(var_val_ty->ty_->ActualTy());
   llvm::Value *record_addr = var_val_ty->val_;
   llvm::Value *record_ptr = ir_builder->CreateIntToPtr(record_addr, ir_builder->getPtrTy());
   llvm::Value *field_ptr = ir_builder->CreateLoad(record_ty->GetLLVMType()->getPointerElementType(), record_ptr);
 
   // look up field
-  type::Ty *field_ty = nullptr;
   auto fields = record_ty->fields_->GetList();
   for (int i = 0; i < fields.size(); i++) {
     if (fields[i]->name_ == sym_) {
-      field_ty = fields[i]->ty_;
       llvm::Value *result_ptr = ir_builder->CreateStructGEP(record_ty->GetLLVMType()->getPointerElementType(), field_ptr, i);
-      llvm::Value *result_val = ir_builder->CreateLoad(field_ty->GetLLVMType(), result_ptr);
-      return new tr::ValAndTy(result_val, field_ty);
+      return new tr::ValAndTy(result_ptr, fields[i]->ty_);
     }
   }
 
@@ -354,6 +351,29 @@ tr::ValAndTy *SubscriptVar::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                       tr::Level *level,
                                       err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  // 1. 获取数组变量的值（指针）
+  tr::ValAndTy *var_val_ty = var_->Translate(venv, tenv, level, errormsg);
+  type::ArrayTy *array_ty = static_cast<type::ArrayTy *>(var_val_ty->ty_->ActualTy());
+  llvm::Value *array_ptr = var_val_ty->val_;
+  
+  // 2. 获取下标值（整数索引）
+  tr::ValAndTy *subscript_val_ty = subscript_->Translate(venv, tenv, level, errormsg);
+  llvm::Value *index_val = subscript_val_ty->val_;
+  if (index_val->getType()->isPointerTy()) {
+    index_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), index_val);
+  }
+  
+  // 3. 获取数组元素类型
+  llvm::Type *element_llvm_type = array_ptr->getType()->getPointerElementType();
+  
+  // 4. 计算元素地址：array_ptr + index * element_size
+  llvm::Value *element_ptr = ir_builder->CreateGEP(
+      element_llvm_type,
+      array_ptr,
+      index_val
+  );
+  
+  return new tr::ValAndTy(element_ptr, array_ty->ty_->ActualTy());
 }
 
 tr::ValAndTy *VarExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
