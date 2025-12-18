@@ -380,27 +380,32 @@ tr::ValAndTy *VarExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                 tr::Level *level,
                                 err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  return var_->Translate(venv, tenv, level, errormsg);
 }
 
 tr::ValAndTy *NilExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                 tr::Level *level,
                                 err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
-  return new tr::ValAndTy(nullptr, type::NilTy::Instance());
+  llvm::Value *nil_val = ir_builder->getInt64(0);
+  return new tr::ValAndTy(nil_val, type::NilTy::Instance());
 }
 
 tr::ValAndTy *IntExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                 tr::Level *level,
                                 err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
-  return new tr::ValAndTy(ir_builder->getInt64(val_), type::IntTy::Instance());
+  llvm::Value *int_val = ir_builder->getInt32(val_);
+  return new tr::ValAndTy(int_val, type::IntTy::Instance());
 }
 
 tr::ValAndTy *StringExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                    tr::Level *level,
                                    err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
-  return new tr::ValAndTy(ir_builder->CreateGlobalStringPtr(str_), type::StringTy::Instance());
+  // Fixme: 如何创建字符串
+  llvm::Value *string_ptr = type::StringTy::CreateGlobalStringStructPtr(str_);
+  return new tr::ValAndTy(string_ptr, type::StringTy::Instance());
 }
 
 tr::ValAndTy *CallExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
