@@ -46,6 +46,9 @@ extern std::array<llvm::Function*, INTRINSICSCNT> TigerIntrinsics;
 class Level {
 public:
   Level(frame::Frame *frame, Level *parent) : frame_(frame), parent_(parent) {}
+  
+  frame::Frame *frame() const { return frame_; }
+  Level *parent() const { return parent_; }
 
 private:
   frame::Frame *frame_;

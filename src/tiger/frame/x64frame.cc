@@ -123,6 +123,7 @@ public:
 
 frame::Frame *NewFrame(temp::Label *name, std::list<bool> formals) {
   /* TODO: Put your lab5 code here */
+  return nullptr;
 }
 
 } // namespace frame
