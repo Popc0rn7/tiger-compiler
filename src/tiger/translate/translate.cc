@@ -229,7 +229,33 @@ void FunctionDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
 void VarDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv, tr::Level *level,
                        err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
-
+  // 1. 分配局部变量的 Access
+  frame::Access *frame_access = level->frame_->AllocLocal(escape_);
+  tr::Access *var_access = new tr::Access(level, frame_access);
+  
+  // 2. 确定变量类型
+  type::Ty *val_ty = nullptr;
+  tr::ValAndTy *init_val_ty = init_->Translate(venv, tenv, level, errormsg);
+  auto init_val = init_val_ty->val_;
+  if (typ_) {
+    // 有类型声明：从类型环境查找
+    val_ty = tenv->Look(typ_);
+  } else {
+    // 无类型声明：从初始化表达式推断类型
+    val_ty = init_val_ty->ty_->ActualTy();
+  }
+  
+  // 3. 获取变量的存储地址
+  llvm::Value *rbp = ir_builder->CreateCall(TigerIntrinsics[TIGER_READSP], {});
+  llvm::Value *var_addr = frame_access->ToLLVMVal(rbp);
+  
+  // 4. 根据类型处理初始化值：IntTy 且是指针时需要加载值，其他类型直接存储指针
+  if (init_val->getType()->isPointerTy()&& 
+      !init_val->getType()->getPointerElementType()->isIntegerTy()) {
+    init_val = ir_builder->CreateLoad(init_val->getType()->getPointerElementType(), init_val);
+  }
+  ir_builder->CreateStore(init_val, var_addr);
+  venv->Enter(var_, new env::VarEntry(var_access, val_ty));
 }
 
 type::Ty *NameTy::Translate(env::TEnvPtr tenv, err::ErrorMsg *errormsg) const {
