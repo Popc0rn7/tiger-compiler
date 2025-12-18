@@ -19,11 +19,27 @@ extern frame::RegManager *reg_manager;
 extern llvm::IRBuilder<> *ir_builder;
 extern llvm::Module *ir_module;
 
-#define TIGER_LOG(node,msg) std::cerr << "[" << node << "]: " << msg << "\n";
-
 namespace tr {
 
+#define TIGER_LOG(node,msg) std::cerr << "[" << node << "]: " << msg << "\n"
 #define IS_INT_PTR_TYPE(ty) (ty->GetLLVMType()->isPointerTy() && typeid(*ty->ActualTy()) == typeid(type::IntTy))
+
+// 用于跟踪当前循环的退出基本块（用于 break 语句）
+static llvm::BasicBlock *current_loop_exit_bb = nullptr;
+
+llvm::Value* val_to_cond(llvm::Value *val) {
+  // 将条件值转换为 i1 类型用于分支
+  if (val->getType() == ir_builder->getInt32Ty()) {
+    // i32 类型：与 0 比较，非零为 true
+    return ir_builder->CreateICmpNE(val, ir_builder->getInt32(0));
+  } else if (val->getType()->isPointerTy()) {
+    // 指针类型：与 null 比较
+    return ir_builder->CreateICmpNE(
+        ir_builder->CreatePtrToInt(val, ir_builder->getInt64Ty()),
+        ir_builder->getInt64(0));
+  }
+  return val;  // 如果已经是 i1 类型，直接返回
+}
 
 // The actual value is initialized in ProgTr::Translate.
 std::array<llvm::Function *, INTRINSICSCNT> TigerIntrinsics{};
@@ -666,27 +682,218 @@ tr::ValAndTy *IfExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                tr::Level *level,
                                err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
-  return nullptr;
+  llvm::Function *current_func = ir_builder->GetInsertBlock()->getParent();
+  // 1. 创建基本块
+  llvm::BasicBlock *then_bb = llvm::BasicBlock::Create(
+      ir_builder->getContext(), "if_then", current_func);
+  llvm::BasicBlock *next_bb = llvm::BasicBlock::Create(
+      ir_builder->getContext(), "if_next", current_func);
+  
+  // 2. 翻译条件表达式
+  tr::ValAndTy *test_val_ty = test_->Translate(venv, tenv, level, errormsg);
+  llvm::Value *test_val = test_val_ty->val_;
+  
+  // 如果条件值是指针类型（IntTy 的指针），需要加载值
+  if (IS_INT_PTR_TYPE(test_val_ty->ty_)) {
+    test_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), test_val);
+  }
+  
+  llvm::Value *test_cond = tr::val_to_cond(test_val);
+  
+  if (elsee_) {
+    // 有 else 分支
+    llvm::BasicBlock *else_bb = llvm::BasicBlock::Create(
+        ir_builder->getContext(), "if_else", current_func);
+    
+    // 根据条件分支
+    ir_builder->CreateCondBr(test_cond, then_bb, else_bb);
+    
+    // 翻译 then 分支
+    ir_builder->SetInsertPoint(then_bb);
+    tr::ValAndTy *then_val_ty = then_->Translate(venv, tenv, level, errormsg);
+    llvm::Value *then_val = then_val_ty ? then_val_ty->val_ : nullptr;
+    if (then_val && IS_INT_PTR_TYPE(then_val_ty->ty_)) {
+      then_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), then_val);
+    }
+    ir_builder->CreateBr(next_bb);
+    
+    // 翻译 else 分支
+    ir_builder->SetInsertPoint(else_bb);
+    tr::ValAndTy *else_val_ty = elsee_->Translate(venv, tenv, level, errormsg);
+    llvm::Value *else_val = else_val_ty ? else_val_ty->val_ : nullptr;
+    if (else_val && IS_INT_PTR_TYPE(else_val_ty->ty_)) {
+      else_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), else_val);
+    }
+    ir_builder->CreateBr(next_bb);
+    
+    // 合并基本块：使用 phi 节点合并两个分支的值
+    ir_builder->SetInsertPoint(next_bb);
+    if (then_val && else_val) {
+      // 确定返回类型
+      type::Ty *result_ty = then_val_ty ? then_val_ty->ty_ : type::VoidTy::Instance();
+      
+      llvm::PHINode *phi = ir_builder->CreatePHI(then_val_ty->ty_->GetLLVMType(), 2, "if_result");
+      phi->addIncoming(then_val, then_bb);
+      phi->addIncoming(else_val, else_bb);
+      return new tr::ValAndTy(phi, result_ty);
+    } else {
+      // 没有返回值（void）
+      return new tr::ValAndTy(nullptr, type::VoidTy::Instance());
+    }
+  } else {
+    // 没有 else 分支
+    // 根据条件分支
+    ir_builder->CreateCondBr(test_cond, then_bb, next_bb);
+    
+    // 翻译 then 分支
+    ir_builder->SetInsertPoint(then_bb);
+    tr::ValAndTy *then_val_ty = then_->Translate(venv, tenv, level, errormsg);
+    ir_builder->CreateBr(next_bb);
+    
+    ir_builder->SetInsertPoint(next_bb);
+    return new tr::ValAndTy(nullptr, type::VoidTy::Instance());
+  }
 }
 
 tr::ValAndTy *WhileExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                   tr::Level *level,
                                   err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
-  return nullptr;
+  llvm::Function *current_func = ir_builder->GetInsertBlock()->getParent();
+  
+  // 1. 创建基本块：loop_bb (循环条件检查), body_bb (循环体), next_bb (循环后)
+  llvm::BasicBlock *test_bb = llvm::BasicBlock::Create(
+      ir_builder->getContext(), "while_test", current_func);
+  llvm::BasicBlock *body_bb = llvm::BasicBlock::Create(
+      ir_builder->getContext(), "while_body", current_func);
+  llvm::BasicBlock *next_bb = llvm::BasicBlock::Create(
+      ir_builder->getContext(), "while_next", current_func);
+  
+  // 保存旧的循环退出基本块，设置新的
+  llvm::BasicBlock *old_loop_exit = tr::current_loop_exit_bb;
+  tr::current_loop_exit_bb = next_bb;
+  
+  // 2. 跳转到循环条件检查
+  ir_builder->CreateBr(test_bb);
+  
+  // 3. 循环条件检查
+  ir_builder->SetInsertPoint(test_bb);
+  tr::ValAndTy *test_val_ty = test_->Translate(venv, tenv, level, errormsg);
+  llvm::Value *test_val = test_val_ty->val_;
+  if (IS_INT_PTR_TYPE(test_val_ty->ty_)) {
+    test_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), test_val);
+  }
+  llvm::Value *test_cond = tr::val_to_cond(test_val);
+  
+  // 4. 根据条件分支：true -> body_bb, false -> next_bb
+  ir_builder->CreateCondBr(test_cond, body_bb, next_bb);
+  
+  // 循环体
+  ir_builder->SetInsertPoint(body_bb);
+  tr::ValAndTy *body_val_ty = body_->Translate(venv, tenv, level, errormsg);
+  // 循环体执行完后，跳回循环条件检查
+  ir_builder->CreateBr(test_bb);
+  
+  // 循环后
+  ir_builder->SetInsertPoint(next_bb);
+  // 恢复旧的循环退出基本块
+  tr::current_loop_exit_bb = old_loop_exit;
+  // while 表达式返回 void
+  return new tr::ValAndTy(nullptr, type::VoidTy::Instance());
 }
 
 tr::ValAndTy *ForExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                 tr::Level *level,
                                 err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
-  return nullptr;
+  llvm::Function *current_func = ir_builder->GetInsertBlock()->getParent();
+  
+  // 1. 翻译下界和上界表达式
+  tr::ValAndTy *lo_val_ty = lo_->Translate(venv, tenv, level, errormsg);
+  tr::ValAndTy *hi_val_ty = hi_->Translate(venv, tenv, level, errormsg);
+  llvm::Value *lo_val = lo_val_ty->val_;
+  llvm::Value *hi_val = hi_val_ty->val_;
+  
+  // 如果是指针类型，需要加载值
+  if (IS_INT_PTR_TYPE(lo_val_ty->ty_)) {
+    lo_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), lo_val);
+  }
+  if (IS_INT_PTR_TYPE(hi_val_ty->ty_)) {
+    hi_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), hi_val);
+  }
+  
+  // 2. 为循环变量分配存储空间
+  frame::Access *var_access = level->frame()->AllocLocal(escape_);
+  tr::Access *loop_var_access = new tr::Access(level, var_access);
+  llvm::Value *rbp = ir_builder->CreateCall(tr::TigerIntrinsics[tr::TIGER_READSP], {});
+  llvm::Value *var_addr = var_access->ToLLVMVal(rbp);
+  
+  // 3. 初始化循环变量为下界
+  ir_builder->CreateStore(lo_val, var_addr);
+  
+  // 4. 创建基本块：test_bb (循环条件检查), body_bb (循环体), next_bb (循环后)
+  llvm::BasicBlock *test_bb = llvm::BasicBlock::Create(
+      ir_builder->getContext(), "for_test", current_func);
+  llvm::BasicBlock *body_bb = llvm::BasicBlock::Create(
+      ir_builder->getContext(), "for_body", current_func);
+  llvm::BasicBlock *next_bb = llvm::BasicBlock::Create(
+      ir_builder->getContext(), "for_next", current_func);
+  
+  // 保存旧的循环退出基本块，设置新的
+  llvm::BasicBlock *old_loop_exit = tr::current_loop_exit_bb;
+  tr::current_loop_exit_bb = next_bb;
+  
+  // 5. 将循环变量添加到环境（只读）
+  venv->BeginScope();
+  venv->Enter(var_, new env::VarEntry(loop_var_access, type::IntTy::Instance(), true));
+  
+  // 6. 跳转到循环条件检查
+  ir_builder->CreateBr(test_bb);
+  
+  // 7. 循环条件检查：var <= hi
+  ir_builder->SetInsertPoint(test_bb);
+  llvm::Value *var_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), var_addr);
+  llvm::Value *test_cond = ir_builder->CreateICmpSLE(var_val, hi_val);
+  
+  // 8. 根据条件分支：true -> body_bb, false -> next_bb
+  ir_builder->CreateCondBr(test_cond, body_bb, next_bb);
+  
+  // 9. 循环体
+  ir_builder->SetInsertPoint(body_bb);
+  tr::ValAndTy *body_val_ty = body_->Translate(venv, tenv, level, errormsg);
+  
+  // 10. 递增循环变量：var := var + 1
+  llvm::Value *var_val_inc = ir_builder->CreateAdd(var_val, ir_builder->getInt32(1));
+  ir_builder->CreateStore(var_val_inc, var_addr);
+  
+  // 11. 循环体执行完后，跳回循环条件检查
+  ir_builder->CreateBr(test_bb);
+  
+  // 12. 循环后
+  ir_builder->SetInsertPoint(next_bb);
+  venv->EndScope();
+  // 恢复旧的循环退出基本块
+  tr::current_loop_exit_bb = old_loop_exit;
+  
+  // for 表达式返回 void
+  return new tr::ValAndTy(nullptr, type::VoidTy::Instance());
 }
 
 tr::ValAndTy *BreakExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                   tr::Level *level,
                                   err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  // 如果当前不在循环中，current_loop_exit_bb 为 nullptr
+  // 这种情况下应该报错，但用户说忽略 type checking，所以这里简化处理
+  if (tr::current_loop_exit_bb != nullptr) {
+    // 跳转到当前循环的退出基本块
+    ir_builder->CreateBr(tr::current_loop_exit_bb);
+    // 创建一个新的基本块用于 break 之后的代码（虽然不会执行到）
+    llvm::Function *current_func = ir_builder->GetInsertBlock()->getParent();
+    llvm::BasicBlock *after_break_bb = llvm::BasicBlock::Create(
+        ir_builder->getContext(), "after_break", current_func);
+    ir_builder->SetInsertPoint(after_break_bb);
+  }
   return new tr::ValAndTy(nullptr, type::VoidTy::Instance());
 }
 
