@@ -134,8 +134,9 @@ void FunctionDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
 
     llvm::FunctionType *func_type = llvm::FunctionType::get(
         result_ty->GetLLVMType(), formals_tys, false);
+    // Tiger 定义的函数使用 InternalLinkage（private，只在本模块可见）
     llvm::Function *func = llvm::Function::Create(
-        func_type, llvm::Function::ExternalLinkage, funName, ir_module);
+        func_type, llvm::Function::InternalLinkage, funName, ir_module);
 
     // 3. 创建新Level和Frame
     std::list<bool> escaped_formals;
@@ -412,6 +413,38 @@ tr::ValAndTy *CallExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                  tr::Level *level,
                                  err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  env::EnvEntry *entry = venv->Look(func_);
+  auto fun_entry = static_cast<env::FunEntry *>(entry);
+  type::Ty *result_ty = fun_entry->result_;
+  llvm::Function *func = fun_entry->func_;
+
+  // 1. add static_link parameter
+  std::vector<llvm::Value *> args;
+  if (fun_entry->level_ != nullptr) {
+    llvm::Value *static_link = ir_builder->CreateCall(TigerIntrinsics[TIGER_READSP], {});
+    args.push_back(static_link);
+  }
+  
+  // 2. 添加函数参数
+  for (auto arg : args_->GetList()) {
+    tr::ValAndTy *arg_val_ty = arg->Translate(venv, tenv, level, errormsg);
+    llvm::Value *arg_val = arg_val_ty->val_;
+    // 对于 IntTy，如果是指针需要加载值
+    if (IS_INT_PTR_TYPE(arg_val_ty->ty_)) {
+      arg_val = ir_builder->CreateLoad(
+          arg_val->getType()->getPointerElementType(), arg_val);
+    }
+    args.push_back(arg_val);
+  }
+  
+  // 3. 调用函数
+  llvm::Value *call_ret = ir_builder->CreateCall(func, args);
+  
+  // 4. 处理返回值
+  if (result_ty->IsSameType(type::VoidTy::Instance())) {
+    return new tr::ValAndTy(nullptr, type::VoidTy::Instance());
+  }
+  return new tr::ValAndTy(call_ret, result_ty->ActualTy());
 }
 
 tr::ValAndTy *OpExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
