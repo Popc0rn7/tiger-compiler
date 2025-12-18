@@ -13,12 +13,17 @@
 #include "tiger/errormsg/errormsg.h"
 
 #include <vector>
+#include <iostream>
 
 extern frame::RegManager *reg_manager;
 extern llvm::IRBuilder<> *ir_builder;
 extern llvm::Module *ir_module;
 
+#define TIGER_LOG(node,msg) std::cerr << "[" << node << "]: " << msg << "\n";
+
 namespace tr {
+
+#define IS_INT_PTR_TYPE(ty) (ty->GetLLVMType()->isPointerTy() && ty->GetLLVMType()->getPointerElementType()->isIntegerTy())
 
 // The actual value is initialized in ProgTr::Translate.
 std::array<llvm::Function *, INTRINSICSCNT> TigerIntrinsics{};
@@ -209,8 +214,7 @@ void FunctionDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
       }
       
       llvm::Value *ret_val = result_val;
-      if (ret_val && ret_val->getType()->isPointerTy() &&
-          !ret_val->getType()->getPointerElementType()->isStructTy()) {
+      if (IS_INT_PTR_TYPE(result_ty)) {
         // 如果返回值是指针但不是结构体，需要加载其值
         ret_val = ir_builder->CreateLoad(
             ret_val->getType()->getPointerElementType(), ret_val);
@@ -250,8 +254,7 @@ void VarDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv, tr::Level *level,
   llvm::Value *var_addr = frame_access->ToLLVMVal(rbp);
   
   // 4. 根据类型处理初始化值：IntTy 且是指针时需要加载值，其他类型直接存储指针
-  if (init_val->getType()->isPointerTy()&& 
-      !init_val->getType()->getPointerElementType()->isIntegerTy()) {
+  if (IS_INT_PTR_TYPE(val_ty)) {
     init_val = ir_builder->CreateLoad(init_val->getType()->getPointerElementType(), init_val);
   }
   ir_builder->CreateStore(init_val, var_addr);
@@ -288,7 +291,7 @@ type::Ty *ArrayTy::Translate(env::TEnvPtr tenv, err::ErrorMsg *errormsg) const {
   if (!ty) {
     return nullptr;
   }
-  return new type::ArrayTy(ty->ActualTy());
+  return new type::ArrayTy(ty);
 }
 
 tr::ValAndTy *SimpleVar::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
@@ -296,34 +299,55 @@ tr::ValAndTy *SimpleVar::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                    err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
   env::EnvEntry *entry = venv->Look(sym_);
-  if (!entry) {
-    errormsg->Error(loc_, "undefined variable %s", sym_->Name().data());
-    return nullptr;
-  }
 
   auto var_entry = static_cast<env::VarEntry *>(entry);
   auto access_level = var_entry->access_->level_;
   auto frame_access = var_entry->access_->access_;
 
-  // Fixme: does it work?
-  llvm::Value *rbp = ir_builder->CreateCall(TigerIntrinsics[TIGER_READSP], {});
+  // level up
+  llvm::Value *cur_rbp = ir_builder->CreateCall(TigerIntrinsics[TIGER_READSP], {});
   while (access_level != level) {
     // get rbp from static link
     frame::Access *static_link = level->frame_->Formals()->front();
-    llvm::Value *outer_rbp_ptr = static_link->ToLLVMVal(rbp);
-    rbp = ir_builder->CreateLoad(ir_builder->getInt64Ty(), ir_builder->CreateIntToPtr(outer_rbp_ptr, ir_builder->getInt64Ty()));
+    llvm::Value *static_link_addr = static_link->ToLLVMVal(cur_rbp);
+    llvm::Value *static_link_ptr = ir_builder->CreateIntToPtr(static_link_addr, ir_builder->getPtrTy());
+    cur_rbp = ir_builder->CreateLoad(ir_builder->getInt64Ty(), static_link_ptr);
     // level up
     level = level->parent_;
   }
 
-  llvm::Value *value = frame_access->ToLLVMVal(rbp);
-  return new tr::ValAndTy(value, var_entry->ty_->ActualTy());
+  // look up variable
+  llvm::Value *var_addr = frame_access->ToLLVMVal(cur_rbp);
+  llvm::Value *var_ptr = ir_builder->CreateIntToPtr(var_addr, ir_builder->getPtrTy());
+
+  // return pointer to variable
+  return new tr::ValAndTy(var_ptr, var_entry->ty_->ActualTy());
 }
 
 tr::ValAndTy *FieldVar::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                   tr::Level *level,
                                   err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  tr::ValAndTy *var_val_ty = var_->Translate(venv, tenv, level, errormsg);
+  type::RecordTy *record_ty = static_cast<type::RecordTy *>(var_val_ty->ty_);
+  llvm::Value *record_addr = var_val_ty->val_;
+  llvm::Value *record_ptr = ir_builder->CreateIntToPtr(record_addr, ir_builder->getPtrTy());
+  llvm::Value *field_ptr = ir_builder->CreateLoad(record_ty->GetLLVMType()->getPointerElementType(), record_ptr);
+
+  // look up field
+  type::Ty *field_ty = nullptr;
+  auto fields = record_ty->fields_->GetList();
+  for (int i = 0; i < fields.size(); i++) {
+    if (fields[i]->name_ == sym_) {
+      field_ty = fields[i]->ty_;
+      llvm::Value *result_ptr = ir_builder->CreateStructGEP(record_ty->GetLLVMType()->getPointerElementType(), field_ptr, i);
+      llvm::Value *result_val = ir_builder->CreateLoad(field_ty->GetLLVMType(), result_ptr);
+      return new tr::ValAndTy(result_val, field_ty);
+    }
+  }
+
+  TIGER_LOG("FieldVar", "field %s not found", sym_->Name().data());
+  return nullptr;
 }
 
 tr::ValAndTy *SubscriptVar::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
