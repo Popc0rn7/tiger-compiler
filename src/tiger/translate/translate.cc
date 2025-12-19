@@ -110,6 +110,7 @@ namespace absyn {
 tr::ValAndTy *AbsynTree::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                    tr::Level *level,
                                    err::ErrorMsg *errormsg) const {
+  TIGER_LOG("AbsynTree", "Translate");
   if (!root_ || !venv || !tenv || !level)
     throw std::invalid_argument("NULL pointer argument");
   return root_->Translate(venv, tenv, level, errormsg);
@@ -118,6 +119,7 @@ tr::ValAndTy *AbsynTree::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
 void TypeDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv, tr::Level *level,
                         err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  TIGER_LOG("TypeDec", "Translate");
   for (auto type : types_->GetList()) {
     type::Ty *ty = type->ty_->Translate(tenv, errormsg);
     tenv->Enter(type->name_, ty);
@@ -128,6 +130,7 @@ void TypeDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv, tr::Level *level,
 void FunctionDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                             tr::Level *level, err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  TIGER_LOG("FunctionDec", "Translate");
   // 保存当前基本块，用于后续恢复
   llvm::BasicBlock *current_bb = ir_builder->GetInsertBlock();
 
@@ -251,6 +254,7 @@ void FunctionDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
 void VarDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv, tr::Level *level,
                        err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  TIGER_LOG("VarDec", "Translate");
   // 1. 分配局部变量的 Access
   frame::Access *frame_access = level->frame()->AllocLocal(escape_);
   tr::Access *var_access = new tr::Access(level, frame_access);
@@ -281,6 +285,7 @@ void VarDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv, tr::Level *level,
 
 type::Ty *NameTy::Translate(env::TEnvPtr tenv, err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  TIGER_LOG("NameTy", "Translate");
   type::Ty *ty = tenv->Look(name_);
   if (!ty) {
     return nullptr;
@@ -291,6 +296,7 @@ type::Ty *NameTy::Translate(env::TEnvPtr tenv, err::ErrorMsg *errormsg) const {
 type::Ty *RecordTy::Translate(env::TEnvPtr tenv,
                               err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  TIGER_LOG("RecordTy", "Translate");
   type::FieldList *type_field_list = new type::FieldList();
   for (auto field : record_->GetList()) {
     type::Ty *field_type = tenv->Look(field->typ_);
@@ -305,6 +311,7 @@ type::Ty *RecordTy::Translate(env::TEnvPtr tenv,
 
 type::Ty *ArrayTy::Translate(env::TEnvPtr tenv, err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  TIGER_LOG("ArrayTy", "Translate");
   type::Ty *ty = tenv->Look(array_);
   if (!ty) {
     return nullptr;
@@ -316,6 +323,7 @@ tr::ValAndTy *SimpleVar::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                    tr::Level *level,
                                    err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  TIGER_LOG("SimpleVar", "Translate");
   env::EnvEntry *entry = venv->Look(sym_);
 
   auto var_entry = static_cast<env::VarEntry *>(entry);
@@ -346,6 +354,7 @@ tr::ValAndTy *FieldVar::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                   tr::Level *level,
                                   err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  TIGER_LOG("FieldVar", "Translate");
   tr::ValAndTy *var_val_ty = var_->Translate(venv, tenv, level, errormsg);
   type::RecordTy *record_ty = static_cast<type::RecordTy *>(var_val_ty->ty_->ActualTy());
   llvm::Value *record_addr = var_val_ty->val_;
@@ -373,6 +382,7 @@ tr::ValAndTy *SubscriptVar::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                       tr::Level *level,
                                       err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  TIGER_LOG("SubscriptVar", "Translate");
   // 1. 获取数组变量的值（指针）
   tr::ValAndTy *var_val_ty = var_->Translate(venv, tenv, level, errormsg);
   type::ArrayTy *array_ty = static_cast<type::ArrayTy *>(var_val_ty->ty_->ActualTy());
@@ -402,6 +412,7 @@ tr::ValAndTy *VarExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                 tr::Level *level,
                                 err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  TIGER_LOG("VarExp", "Translate");
   return var_->Translate(venv, tenv, level, errormsg);
 }
 
@@ -409,6 +420,7 @@ tr::ValAndTy *NilExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                 tr::Level *level,
                                 err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  TIGER_LOG("NilExp", "Translate");
   llvm::Value *nil_val = ir_builder->getInt64(0);
   return new tr::ValAndTy(nil_val, type::NilTy::Instance());
 }
@@ -417,6 +429,7 @@ tr::ValAndTy *IntExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                 tr::Level *level,
                                 err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  TIGER_LOG("IntExp", "Translate");
   llvm::Value *int_val = ir_builder->getInt32(val_);
   return new tr::ValAndTy(int_val, type::IntTy::Instance());
 }
@@ -425,6 +438,7 @@ tr::ValAndTy *StringExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                    tr::Level *level,
                                    err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  TIGER_LOG("StringExp", "Translate");
   // Fixme: 如何创建字符串
   llvm::Value *string_ptr = type::StringTy::CreateGlobalStringStructPtr(str_);
   return new tr::ValAndTy(string_ptr, type::StringTy::Instance());
@@ -434,6 +448,7 @@ tr::ValAndTy *CallExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                  tr::Level *level,
                                  err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  TIGER_LOG("CallExp", "Translate");
   env::EnvEntry *entry = venv->Look(func_);
   auto fun_entry = static_cast<env::FunEntry *>(entry);
   type::Ty *result_ty = fun_entry->result_;
@@ -471,6 +486,7 @@ tr::ValAndTy *OpExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                tr::Level *level,
                                err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  TIGER_LOG("OpExp", "Translate");
   // 先翻译 left（所有操作都需要）
   tr::ValAndTy *left_val_ty = left_->Translate(venv, tenv, level, errormsg);
   llvm::Value *left_val = left_val_ty->val_;
@@ -616,6 +632,7 @@ tr::ValAndTy *RecordExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                    tr::Level *level,
                                    err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  TIGER_LOG("RecordExp", "Translate");
   type::Ty *ty = tenv->Look(typ_);
   type::RecordTy *record_ty = static_cast<type::RecordTy *>(ty);
 
@@ -654,6 +671,7 @@ tr::ValAndTy *SeqExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                 tr::Level *level,
                                 err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  TIGER_LOG("SeqExp", "Translate");
   tr::ValAndTy *last_val_ty = nullptr;
   for (auto exp : seq_->GetList()) {
     last_val_ty = exp->Translate(venv, tenv, level, errormsg);
@@ -665,6 +683,7 @@ tr::ValAndTy *AssignExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                    tr::Level *level,
                                    err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  TIGER_LOG("AssignExp", "Translate");
   tr::ValAndTy *var_val_ty = var_->Translate(venv, tenv, level, errormsg);
   tr::ValAndTy *exp_val_ty = exp_->Translate(venv, tenv, level, errormsg);
 
@@ -682,6 +701,7 @@ tr::ValAndTy *IfExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                tr::Level *level,
                                err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  TIGER_LOG("IfExp", "Translate");
   llvm::Function *current_func = ir_builder->GetInsertBlock()->getParent();
   // 1. 创建基本块
   llvm::BasicBlock *then_bb = llvm::BasicBlock::Create(
@@ -732,7 +752,20 @@ tr::ValAndTy *IfExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
       // 确定返回类型
       type::Ty *result_ty = then_val_ty ? then_val_ty->ty_ : type::VoidTy::Instance();
       
-      llvm::PHINode *phi = ir_builder->CreatePHI(then_val_ty->ty_->GetLLVMType(), 2, "if_result");
+      // 确保两个值的类型相同
+      llvm::Type *phi_type = then_val->getType();
+      if (phi_type != else_val->getType()) {
+        // 如果类型不同，尝试统一类型
+        if (then_val->getType() == ir_builder->getInt32Ty() && 
+            else_val->getType() == ir_builder->getInt32Ty()) {
+          phi_type = ir_builder->getInt32Ty();
+        } else {
+          // 简化处理：使用 then_val 的类型
+          phi_type = then_val->getType();
+        }
+      }
+      
+      llvm::PHINode *phi = ir_builder->CreatePHI(phi_type, 2, "if_result");
       phi->addIncoming(then_val, then_bb);
       phi->addIncoming(else_val, else_bb);
       return new tr::ValAndTy(phi, result_ty);
@@ -759,6 +792,7 @@ tr::ValAndTy *WhileExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                   tr::Level *level,
                                   err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  TIGER_LOG("WhileExp", "Translate");
   llvm::Function *current_func = ir_builder->GetInsertBlock()->getParent();
   
   // 1. 创建基本块：loop_bb (循环条件检查), body_bb (循环体), next_bb (循环后)
@@ -806,7 +840,11 @@ tr::ValAndTy *ForExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                 tr::Level *level,
                                 err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
-  llvm::Function *current_func = ir_builder->GetInsertBlock()->getParent();
+  llvm::BasicBlock *current_bb = ir_builder->GetInsertBlock();
+  if (!current_bb) {
+    return new tr::ValAndTy(nullptr, type::VoidTy::Instance());
+  }
+  llvm::Function *current_func = current_bb->getParent();
   
   // 1. 翻译下界和上界表达式
   tr::ValAndTy *lo_val_ty = lo_->Translate(venv, tenv, level, errormsg);
@@ -863,7 +901,9 @@ tr::ValAndTy *ForExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   tr::ValAndTy *body_val_ty = body_->Translate(venv, tenv, level, errormsg);
   
   // 10. 递增循环变量：var := var + 1
-  llvm::Value *var_val_inc = ir_builder->CreateAdd(var_val, ir_builder->getInt32(1));
+  // 需要重新加载循环变量的当前值（因为 var_val 是在 test_bb 中定义的）
+  llvm::Value *var_val_current = ir_builder->CreateLoad(ir_builder->getInt32Ty(), var_addr);
+  llvm::Value *var_val_inc = ir_builder->CreateAdd(var_val_current, ir_builder->getInt32(1));
   ir_builder->CreateStore(var_val_inc, var_addr);
   
   // 11. 循环体执行完后，跳回循环条件检查
@@ -883,6 +923,7 @@ tr::ValAndTy *BreakExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                   tr::Level *level,
                                   err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  TIGER_LOG("BreakExp", "Translate");
   // 如果当前不在循环中，current_loop_exit_bb 为 nullptr
   // 这种情况下应该报错，但用户说忽略 type checking，所以这里简化处理
   if (tr::current_loop_exit_bb != nullptr) {
@@ -901,6 +942,7 @@ tr::ValAndTy *LetExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                 tr::Level *level,
                                 err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  TIGER_LOG("LetExp", "Translate");
   venv->BeginScope();
   tenv->BeginScope();
 
@@ -919,6 +961,7 @@ tr::ValAndTy *ArrayExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                   tr::Level *level,
                                   err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  TIGER_LOG("ArrayExp", "Translate");
   type::Ty *ty = tenv->Look(typ_);
   type::ArrayTy *array_ty = static_cast<type::ArrayTy *>(ty);
 
@@ -945,6 +988,7 @@ tr::ValAndTy *VoidExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                  tr::Level *level,
                                  err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
+  TIGER_LOG("VoidExp", "Translate");
   return new tr::ValAndTy(nullptr, type::VoidTy::Instance());
 }
 
