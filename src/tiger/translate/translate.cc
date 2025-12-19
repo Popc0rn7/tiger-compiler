@@ -32,13 +32,24 @@ llvm::Value* val_to_cond(llvm::Value *val) {
   if (val->getType() == ir_builder->getInt32Ty()) {
     // i32 类型：与 0 比较，非零为 true
     return ir_builder->CreateICmpNE(val, ir_builder->getInt32(0));
+  } else if (val->getType() == ir_builder->getInt64Ty()) {
+    // i64 类型：与 0 比较，非零为 true
+    return ir_builder->CreateICmpNE(val, ir_builder->getInt64(0));
   } else if (val->getType()->isPointerTy()) {
     // 指针类型：与 null 比较
     return ir_builder->CreateICmpNE(
         ir_builder->CreatePtrToInt(val, ir_builder->getInt64Ty()),
         ir_builder->getInt64(0));
+  } else if (val->getType() == ir_builder->getInt1Ty()) {
+    // 如果已经是 i1 类型，直接返回
+    return val;
   }
-  return val;  // 如果已经是 i1 类型，直接返回
+  // 默认情况：假设是整数类型，转换为 i32 后比较
+  if (val->getType()->isIntegerTy()) {
+    llvm::Value *i32_val = ir_builder->CreateIntCast(val, ir_builder->getInt32Ty(), true);
+    return ir_builder->CreateICmpNE(i32_val, ir_builder->getInt32(0));
+  }
+  return val;  // 如果无法转换，直接返回（可能会出错）
 }
 
 // The actual value is initialized in ProgTr::Translate.
@@ -255,8 +266,31 @@ void VarDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv, tr::Level *level,
                        err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
   TIGER_LOG("VarDec", "Translate");
+  
+  // 调试信息：检查参数
+  if (!level) {
+    TIGER_LOG("VarDec", "ERROR: level is nullptr");
+    return;
+  }
+  if (!level->frame()) {
+    TIGER_LOG("VarDec", "ERROR: level->frame() is nullptr");
+    return;
+  }
+  if (!var_) {
+    TIGER_LOG("VarDec", "ERROR: var_ is nullptr");
+    return;
+  }
+  if (!init_) {
+    TIGER_LOG("VarDec", "ERROR: init_ is nullptr");
+    return;
+  }
+  
   // 1. 分配局部变量的 Access
   frame::Access *frame_access = level->frame()->AllocLocal(escape_);
+  if (!frame_access) {
+    TIGER_LOG("VarDec", "ERROR: AllocLocal returned nullptr");
+    return;
+  }
   tr::Access *var_access = new tr::Access(level, frame_access);
   
   // 2. 确定变量类型
@@ -280,7 +314,18 @@ void VarDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv, tr::Level *level,
     init_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), init_val);
   }
   ir_builder->CreateStore(init_val, var_addr);
+  
+  // 5. 将变量添加到环境
+  if (!var_) {
+    TIGER_LOG("VarDec", "ERROR: var_ is nullptr before venv->Enter");
+    return;
+  }
+  if (!val_ty) {
+    TIGER_LOG("VarDec", "ERROR: val_ty is nullptr before venv->Enter");
+    return;
+  }
   venv->Enter(var_, new env::VarEntry(var_access, val_ty));
+  TIGER_LOG("VarDec", "Translate completed");
 }
 
 type::Ty *NameTy::Translate(env::TEnvPtr tenv, err::ErrorMsg *errormsg) const {
@@ -595,6 +640,27 @@ tr::ValAndTy *OpExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
     right_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), right_val);
   }
 
+  // 确保 left_val 和 right_val 的类型一致（对于算术和比较操作）
+  if (left_val->getType() != right_val->getType()) {
+    // 统一为 i32 类型（Tiger 的整数类型）
+    if (left_val->getType() != ir_builder->getInt32Ty()) {
+      if (left_val->getType()->isIntegerTy()) {
+        left_val = ir_builder->CreateIntCast(left_val, ir_builder->getInt32Ty(), true);
+      } else if (left_val->getType()->isPointerTy()) {
+        // 指针类型：转换为整数后比较（不应该出现在算术运算中）
+        left_val = ir_builder->CreatePtrToInt(left_val, ir_builder->getInt32Ty());
+      }
+    }
+    if (right_val->getType() != ir_builder->getInt32Ty()) {
+      if (right_val->getType()->isIntegerTy()) {
+        right_val = ir_builder->CreateIntCast(right_val, ir_builder->getInt32Ty(), true);
+      } else if (right_val->getType()->isPointerTy()) {
+        // 指针类型：转换为整数后比较（不应该出现在算术运算中）
+        right_val = ir_builder->CreatePtrToInt(right_val, ir_builder->getInt32Ty());
+      }
+    }
+  }
+
   switch (oper_) {
     case absyn::PLUS_OP:
       return new tr::ValAndTy(ir_builder->CreateAdd(left_val, right_val), type::IntTy::Instance());
@@ -661,7 +727,7 @@ tr::ValAndTy *RecordExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
 
   llvm::Value* sp = ir_builder->CreateCall(tr::TigerIntrinsics[tr::TIGER_READSP], {});
   // Fixme: How to locate stack offset
-  llvm::Value* offset = llvm::ConstantInt::get(ir_builder->getInt32Ty(), level->frame()->offset_);
+  llvm::Value* offset = llvm::ConstantInt::get(ir_builder->getInt64Ty(), level->frame()->offset_);
   llvm::Value* record_sp = ir_builder->CreateAdd(sp, offset);
   ir_builder->CreateStore(record_sp, ir_builder->CreateStructGEP(record_ty->GetLLVMType(), record_ptr, 0));
   return new tr::ValAndTy(record_ptr, record_ty);
