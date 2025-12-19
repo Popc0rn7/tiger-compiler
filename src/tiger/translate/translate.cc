@@ -19,9 +19,23 @@ extern frame::RegManager *reg_manager;
 extern llvm::IRBuilder<> *ir_builder;
 extern llvm::Module *ir_module;
 
-namespace tr {
+// 灵活的日志函数，支持格式化参数
+template<typename... Args>
+void TIGER_LOG(const char* node, const char* format, Args... args) {
+  std::cerr << "[" << node << "]: ";
+  if constexpr (sizeof...(args) == 0) {
+    // 没有额外参数，直接输出 format
+    std::cerr << format;
+  } else {
+    // 有额外参数，使用格式化输出
+    char buffer[512];
+    snprintf(buffer, sizeof(buffer), format, args...);
+    std::cerr << buffer;
+  }
+  std::cerr << "\n";
+}
 
-#define TIGER_LOG(node,msg) std::cerr << "[" << node << "]: " << msg << "\n"
+namespace tr {
 #define IS_INT_PTR_TYPE(ty) (ty->GetLLVMType()->isPointerTy() && typeid(*ty->ActualTy()) == typeid(type::IntTy))
 
 // 用于跟踪当前循环的退出基本块（用于 break 语句）
@@ -40,16 +54,8 @@ llvm::Value* val_to_cond(llvm::Value *val) {
     return ir_builder->CreateICmpNE(
         ir_builder->CreatePtrToInt(val, ir_builder->getInt64Ty()),
         ir_builder->getInt64(0));
-  } else if (val->getType() == ir_builder->getInt1Ty()) {
-    // 如果已经是 i1 类型，直接返回
-    return val;
   }
-  // 默认情况：假设是整数类型，转换为 i32 后比较
-  if (val->getType()->isIntegerTy()) {
-    llvm::Value *i32_val = ir_builder->CreateIntCast(val, ir_builder->getInt32Ty(), true);
-    return ir_builder->CreateICmpNE(i32_val, ir_builder->getInt32(0));
-  }
-  return val;  // 如果无法转换，直接返回（可能会出错）
+  return val;  // 如果已经是 i1 类型，直接返回
 }
 
 // The actual value is initialized in ProgTr::Translate.
@@ -145,19 +151,17 @@ void FunctionDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   // 保存当前基本块，用于后续恢复
   llvm::BasicBlock *current_bb = ir_builder->GetInsertBlock();
 
+  // ========== 第一轮：声明所有函数（在同一作用域中，支持相互递归） ==========
   for (auto function : functions_->GetList()) {
-    tenv->BeginScope();
-    venv->BeginScope();
-
     std::string funName = function->name_->Name();
 
     // 1. 创建函数类型和参数类型列表
     type::TyList *formal_tys = function->params_->MakeFormalTyList(tenv, errormsg);
     type::Ty *result_ty = function->result_ ? tenv->Look(function->result_) : type::VoidTy::Instance();
     
-    // 2. 构建LLVM函数类型（只需要static_link参数）
+    // 2. 构建LLVM函数类型（包含static_link参数）
     std::vector<llvm::Type *> formals_tys;
-    formals_tys.push_back(ir_builder->getInt64Ty());  // static_link (唯一参数)
+    formals_tys.push_back(ir_builder->getInt64Ty());  // static_link (第一个参数)
     for (auto param : function->params_->GetList()) {
       type::Ty *param_ty = tenv->Look(param->typ_);
       formals_tys.push_back(param_ty->GetLLVMType());
@@ -179,16 +183,34 @@ void FunctionDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
         frame::NewFrame(temp::LabelFactory::NamedLabel(funName), escaped_formals), 
         level);
 
-    // 4. 创建FunEntry并保存func和func_type
+    // 4. 创建FunEntry并添加到venv（所有函数在同一作用域中可见）
     auto funcEntry = new env::FunEntry(func_level, formal_tys, result_ty, func_type, func);
     funcEntry->func_ = func;
     funcEntry->func_type_ = func_type;
+    TIGER_LOG("FunctionDec", "Declaring function '%s' with type %p", funName.c_str(), func_type);
     venv->Enter(function->name_, funcEntry);
+  }
+
+  // ========== 第二轮：处理每个函数体（每个函数体有自己的作用域用于参数） ==========
+  for (auto function : functions_->GetList()) {
+    std::string funName = function->name_->Name();
+    
+    // 从venv中获取已创建的FunEntry
+    env::EnvEntry *entry = venv->Look(function->name_);
+    auto funcEntry = static_cast<env::FunEntry *>(entry);
+    llvm::Function *func = funcEntry->func_;
+    tr::Level *func_level = funcEntry->level_;
+    type::Ty *result_ty = funcEntry->result_;
+
+    // 为函数体创建新的作用域（用于参数）
+    tenv->BeginScope();
+    venv->BeginScope();
 
     // 5. 创建函数入口基本块
     llvm::BasicBlock *entry_bb = llvm::BasicBlock::Create(
         ir_builder->getContext(), funName, func);
     ir_builder->SetInsertPoint(entry_bb);
+    TIGER_LOG("FunctionDec", "Set insert point to entry_bb of '%s'", funName.c_str());
 
     // 6. 处理函数参数（第一个参数是static_link）
     size_t current_offset = 0;
@@ -206,9 +228,9 @@ void FunctionDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
     // 跳过 static_link（第一个元素）
     ++arg_it;
     ++frame_access_it;
-    ++param_it;
     current_offset += 8;
 
+    // 8. 处理函数参数：创建参数变量并存储到栈中
     while (arg_it != func->arg_end()) {
       // 先创建 VarEntry，使用 frame 中对应的 Access
       type::Ty *param_ty = tenv->Look((*param_it)->typ_);
@@ -223,6 +245,9 @@ void FunctionDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
       llvm::Value *param_val = &*arg_it;
       ir_builder->CreateStore(param_val, param_ptr);
       
+      TIGER_LOG("FunctionDec", "Processed param[%s] for '%s'", 
+                (*param_it)->name_->Name().c_str(), funName.c_str());
+      
       ++param_it;
       ++arg_it;
       ++frame_access_it;
@@ -230,15 +255,19 @@ void FunctionDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
     }
 
     // 9. 翻译函数体
+    TIGER_LOG("FunctionDec", "Translating body of function '%s'", funName.c_str());
     tr::ValAndTy *ret_val_ty = function->body_->Translate(venv, tenv, func_level, errormsg);
+    TIGER_LOG("FunctionDec", "Finished translating body of function '%s'", funName.c_str());
 
     // 10. 处理返回值
     llvm::Value *result_val = ret_val_ty ? ret_val_ty->val_ : nullptr;
     
     if (result_ty->IsSameType(type::VoidTy::Instance())) {
+      TIGER_LOG("FunctionDec", "Void function, returning void");
       // void函数，直接返回
       ir_builder->CreateRetVoid();
     } else {
+      TIGER_LOG("FunctionDec", "Non-void function, returning value");
       // 非void函数，处理返回值
       if (result_val && result_val->getType() == llvm::Type::getInt1Ty(ir_builder->getContext())) {
         // 将bool类型扩展为int32
@@ -266,31 +295,8 @@ void VarDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv, tr::Level *level,
                        err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
   TIGER_LOG("VarDec", "Translate");
-  
-  // 调试信息：检查参数
-  if (!level) {
-    TIGER_LOG("VarDec", "ERROR: level is nullptr");
-    return;
-  }
-  if (!level->frame()) {
-    TIGER_LOG("VarDec", "ERROR: level->frame() is nullptr");
-    return;
-  }
-  if (!var_) {
-    TIGER_LOG("VarDec", "ERROR: var_ is nullptr");
-    return;
-  }
-  if (!init_) {
-    TIGER_LOG("VarDec", "ERROR: init_ is nullptr");
-    return;
-  }
-  
   // 1. 分配局部变量的 Access
   frame::Access *frame_access = level->frame()->AllocLocal(escape_);
-  if (!frame_access) {
-    TIGER_LOG("VarDec", "ERROR: AllocLocal returned nullptr");
-    return;
-  }
   tr::Access *var_access = new tr::Access(level, frame_access);
   
   // 2. 确定变量类型
@@ -314,18 +320,7 @@ void VarDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv, tr::Level *level,
     init_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), init_val);
   }
   ir_builder->CreateStore(init_val, var_addr);
-  
-  // 5. 将变量添加到环境
-  if (!var_) {
-    TIGER_LOG("VarDec", "ERROR: var_ is nullptr before venv->Enter");
-    return;
-  }
-  if (!val_ty) {
-    TIGER_LOG("VarDec", "ERROR: val_ty is nullptr before venv->Enter");
-    return;
-  }
   venv->Enter(var_, new env::VarEntry(var_access, val_ty));
-  TIGER_LOG("VarDec", "Translate completed");
 }
 
 type::Ty *NameTy::Translate(env::TEnvPtr tenv, err::ErrorMsg *errormsg) const {
@@ -419,7 +414,7 @@ tr::ValAndTy *FieldVar::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
     i++;
   }
 
-  TIGER_LOG("FieldVar", "field not found");
+  TIGER_LOG("FieldVar", "field '%s' not found in record", sym_->Name().c_str());
   return nullptr;
 }
 
@@ -498,10 +493,16 @@ tr::ValAndTy *CallExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   auto fun_entry = static_cast<env::FunEntry *>(entry);
   type::Ty *result_ty = fun_entry->result_;
   llvm::Function *func = fun_entry->func_;
+  // 获取当前函数名（用于追踪调用栈）
+  std::string caller_name = "unknown";
+  if (ir_builder->GetInsertBlock() && ir_builder->GetInsertBlock()->getParent()) {
+    caller_name = ir_builder->GetInsertBlock()->getParent()->getName().str();
+  }
+  TIGER_LOG("CallExp", "[%s] Calling function: %s", caller_name.c_str(), func_->Name().c_str());
 
   // 1. add static_link parameter
   std::vector<llvm::Value *> args;
-  if (fun_entry->level_ != nullptr) {
+  if (func->getLinkage() != llvm::Function::ExternalLinkage) {
     llvm::Value *static_link = ir_builder->CreateCall(tr::TigerIntrinsics[tr::TIGER_READSP], {});
     args.push_back(static_link);
   }
@@ -517,9 +518,18 @@ tr::ValAndTy *CallExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
     args.push_back(arg_val);
   }
   
+  // 验证参数数量是否匹配
+  llvm::FunctionType *func_type = func->getFunctionType();
+  size_t expected_args = func_type->getNumParams();
+  if (args.size() != expected_args) {
+    TIGER_LOG("CallExp", "ERROR: argument count mismatch! expected=%zu, got=%zu", 
+              expected_args, args.size());
+  }
+  
   // 3. 调用函数
   llvm::Value *call_ret = ir_builder->CreateCall(func, args);
   
+  TIGER_LOG("CallExp", "Function returned: %s", func_->Name().c_str());
   // 4. 处理返回值
   if (result_ty->IsSameType(type::VoidTy::Instance())) {
     return new tr::ValAndTy(nullptr, type::VoidTy::Instance());
