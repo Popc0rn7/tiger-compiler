@@ -14,7 +14,6 @@
 
 #include <vector>
 #include <iostream>
-#include <string>
 
 extern frame::RegManager *reg_manager;
 extern llvm::IRBuilder<> *ir_builder;
@@ -36,22 +35,11 @@ void TIGER_LOG(const char* node, const char* format, Args... args) {
   std::cerr << "\n";
 }
 
-// 辅助函数：将 LLVM 类型转换为字符串用于日志
-static std::string llvm_type_to_string(llvm::Type *ty) {
-  if (!ty) return "nullptr";
-  std::string type_str;
-  llvm::raw_string_ostream rso(type_str);
-  ty->print(rso);
-  return type_str;
-}
-
 namespace tr {
-  
-#define IS_INT_PTR_TYPE(val_ty) (val_ty->val_->getType()->isPointerTy() && typeid(*val_ty->ty_->ActualTy()) == typeid(type::IntTy))
-
-
 // 用于跟踪当前循环的退出基本块（用于 break 语句）
 static llvm::BasicBlock *current_loop_exit_bb = nullptr;
+
+#define IS_INT_PTR_TYPE(val_ty) (val_ty->val_->getType()->isPointerTy() && typeid(*val_ty->ty_->ActualTy()) == typeid(type::IntTy))
 
 llvm::Value* val_to_cond(llvm::Value *val) {
   // 将条件值转换为 i1 类型用于分支
@@ -823,6 +811,7 @@ tr::ValAndTy *IfExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
     if (then_val_ty && IS_INT_PTR_TYPE(then_val_ty)) {
       then_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), then_val);
     }
+    llvm::BasicBlock *then_end = ir_builder->GetInsertBlock();
     ir_builder->CreateBr(next_bb);
     
     // 翻译 else 分支
@@ -832,6 +821,7 @@ tr::ValAndTy *IfExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
     if (else_val_ty && IS_INT_PTR_TYPE(else_val_ty)) {
       else_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), else_val);
     }
+    llvm::BasicBlock *else_end = ir_builder->GetInsertBlock();
     ir_builder->CreateBr(next_bb);
     
     // 合并基本块：使用 phi 节点合并两个分支的值
@@ -844,107 +834,25 @@ tr::ValAndTy *IfExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
       llvm::Type *then_type = then_val->getType();
       llvm::Type *else_type = else_val->getType();
       
-      // 输出初始类型信息
-      TIGER_LOG("IfExp", "Initial LLVM types - then_type=%s, else_type=%s", 
-                llvm_type_to_string(then_type).c_str(),
-                llvm_type_to_string(else_type).c_str());
-      TIGER_LOG("IfExp", "Initial Tiger types - then_ty LLVM=%s, else_ty LLVM=%s",
-                then_val_ty ? llvm_type_to_string(then_val_ty->ty_->GetLLVMType()).c_str() : "nullptr",
-                else_val_ty ? llvm_type_to_string(else_val_ty->ty_->GetLLVMType()).c_str() : "nullptr");
-      if (then_val_ty) {
-        TIGER_LOG("IfExp", "then_val_ty->ty_ is IntTy: %d, is pointer: %d, IS_INT_PTR_TYPE: %d",
-                  (typeid(*then_val_ty->ty_->ActualTy()) == typeid(type::IntTy)),
-                  then_val_ty->val_->getType()->isPointerTy(),
-                  IS_INT_PTR_TYPE(then_val_ty));
-      }
-      if (else_val_ty) {
-        TIGER_LOG("IfExp", "else_val_ty->ty_ is IntTy: %d, is pointer: %d, IS_INT_PTR_TYPE: %d",
-                  (typeid(*else_val_ty->ty_->ActualTy()) == typeid(type::IntTy)),
-                  else_val_ty->val_->getType()->isPointerTy(),
-                  IS_INT_PTR_TYPE(else_val_ty));
-      }
-      
       if (then_type != else_type) {
-        TIGER_LOG("IfExp", "Type mismatch detected! then_type=%s, else_type=%s",
-                  llvm_type_to_string(then_type).c_str(),
-                  llvm_type_to_string(else_type).c_str());
-        
         // 如果 then_val 需要加载（实际值是指针且 Tiger 类型是 IntTy）
         if (then_val_ty && IS_INT_PTR_TYPE(then_val_ty)) {
-          TIGER_LOG("IfExp", "Loading then_val from pointer to i32 (IS_INT_PTR_TYPE=true)");
           then_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), then_val);
           then_type = ir_builder->getInt32Ty();
-          TIGER_LOG("IfExp", "After load, then_type=%s", llvm_type_to_string(then_type).c_str());
         }
         
         // 如果 else_val 需要加载（实际值是指针且 Tiger 类型是 IntTy）
         if (else_val_ty && IS_INT_PTR_TYPE(else_val_ty)) {
-          TIGER_LOG("IfExp", "Loading else_val from pointer to i32 (IS_INT_PTR_TYPE=true)");
           else_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), else_val);
           else_type = ir_builder->getInt32Ty();
-          TIGER_LOG("IfExp", "After load, else_type=%s", llvm_type_to_string(else_type).c_str());
         }
-        
-        // 检查加载后的类型
-        if (then_type != else_type) {
-          TIGER_LOG("IfExp", "ERROR: Type still mismatch after pointer loading! then_type=%s, else_type=%s",
-                    llvm_type_to_string(then_type).c_str(),
-                    llvm_type_to_string(else_type).c_str());
-        } else {
-          TIGER_LOG("IfExp", "Types match after pointer loading: %s", llvm_type_to_string(then_type).c_str());
-        }
-        
-        // 如果类型仍然不同，尝试类型转换
-        // if (then_type != else_type) {
-        //   // 优先统一为 i32
-        //   if (then_type == ir_builder->getInt32Ty()) {
-        //     // then_val 是 i32，将 else_val 转换为 i32
-        //     if (else_type->isIntegerTy()) {
-        //       else_val = ir_builder->CreateIntCast(else_val, ir_builder->getInt32Ty(), true);
-        //     } else {
-        //       // 其他类型，尝试 bitcast
-        //       else_val = ir_builder->CreateBitCast(else_val, ir_builder->getInt32Ty());
-        //     }
-        //     else_type = ir_builder->getInt32Ty();
-        //   } else if (else_type == ir_builder->getInt32Ty()) {
-        //     // else_val 是 i32，将 then_val 转换为 i32
-        //     if (then_type->isIntegerTy()) {
-        //       then_val = ir_builder->CreateIntCast(then_val, ir_builder->getInt32Ty(), true);
-        //     } else {
-        //       // 其他类型，尝试 bitcast
-        //       then_val = ir_builder->CreateBitCast(then_val, ir_builder->getInt32Ty());
-        //     }
-        //     then_type = ir_builder->getInt32Ty();
-        //   } else {
-        //     // 都不是 i32，尝试将 else_val 转换为 then_val 的类型
-        //     if (else_type->isIntegerTy() && then_type->isIntegerTy()) {
-        //       else_val = ir_builder->CreateIntCast(else_val, then_type, true);
-        //     } else {
-        //       else_val = ir_builder->CreateBitCast(else_val, then_type);
-        //     }
-        //     else_type = then_type;
-        //   }
-        // }
       }
       
       // 现在两个值的类型应该相同了
       llvm::Type *phi_type = then_val->getType();
-      llvm::Type *final_then_type = then_val->getType();
-      llvm::Type *final_else_type = else_val->getType();
-      
-      TIGER_LOG("IfExp", "Final types before PHI creation - then_type=%s, else_type=%s, phi_type=%s",
-                llvm_type_to_string(final_then_type).c_str(),
-                llvm_type_to_string(final_else_type).c_str(),
-                llvm_type_to_string(phi_type).c_str());
-      
-      if (final_then_type != final_else_type) {
-        TIGER_LOG("IfExp", "ERROR: Type mismatch before PHI creation! This will cause assertion failure!");
-      }
-      
       llvm::PHINode *phi = ir_builder->CreatePHI(phi_type, 2, "if_result");
-      phi->addIncoming(then_val, then_bb);
-      phi->addIncoming(else_val, else_bb);
-      TIGER_LOG("IfExp", "PHI node created successfully");
+      phi->addIncoming(then_val, then_end);
+      phi->addIncoming(else_val, else_end);
       return new tr::ValAndTy(phi, result_ty);
     } else {
       // 没有返回值（void）
@@ -1143,17 +1051,15 @@ tr::ValAndTy *ArrayExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   type::ArrayTy *array_ty = static_cast<type::ArrayTy *>(ty);
 
   tr::ValAndTy *size_val_ty = size_->Translate(venv, tenv, level, errormsg);
-  llvm::Value *size_val_ptr = size_val_ty->val_;
-  llvm::Value *size_val = nullptr;
+  llvm::Value *size_val = size_val_ty->val_;
   if (IS_INT_PTR_TYPE(size_val_ty)) {
-    size_val = ir_builder->CreateLoad(ir_builder->getInt64Ty(), size_val_ptr);
+    size_val = ir_builder->CreateLoad(ir_builder->getInt64Ty(), size_val);
   }
   
   tr::ValAndTy *init_val_ty = init_->Translate(venv, tenv, level, errormsg);
-  llvm::Value *init_val_ptr = init_val_ty->val_;
-  llvm::Value *init_val = nullptr;
+  llvm::Value *init_val = init_val_ty->val_;
   if (IS_INT_PTR_TYPE(init_val_ty)) {
-    init_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), init_val_ptr);
+    init_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), init_val);
   }
 
   llvm::Value *array_address = ir_builder->CreateCall(tr::TigerIntrinsics[tr::INIT_ARRAY], {size_val, init_val});
