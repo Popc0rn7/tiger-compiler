@@ -14,6 +14,7 @@
 
 #include <vector>
 #include <iostream>
+#include <string>
 
 extern frame::RegManager *reg_manager;
 extern llvm::IRBuilder<> *ir_builder;
@@ -35,8 +36,19 @@ void TIGER_LOG(const char* node, const char* format, Args... args) {
   std::cerr << "\n";
 }
 
+// 辅助函数：将 LLVM 类型转换为字符串用于日志
+static std::string llvm_type_to_string(llvm::Type *ty) {
+  if (!ty) return "nullptr";
+  std::string type_str;
+  llvm::raw_string_ostream rso(type_str);
+  ty->print(rso);
+  return type_str;
+}
+
 namespace tr {
-#define IS_INT_PTR_TYPE(ty) (ty->GetLLVMType()->isPointerTy() && typeid(*ty->ActualTy()) == typeid(type::IntTy))
+  
+#define IS_INT_PTR_TYPE(val_ty) (val_ty->val_->getType()->isPointerTy() && typeid(*val_ty->ty_->ActualTy()) == typeid(type::IntTy))
+
 
 // 用于跟踪当前循环的退出基本块（用于 break 语句）
 static llvm::BasicBlock *current_loop_exit_bb = nullptr;
@@ -276,7 +288,7 @@ void FunctionDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
       }
       
       llvm::Value *ret_val = result_val;
-      if (IS_INT_PTR_TYPE(result_ty)) {
+      if (ret_val_ty && IS_INT_PTR_TYPE(ret_val_ty)) {
         // 如果返回值是指针但不是结构体，需要加载其值
         ret_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), ret_val);
       }
@@ -316,7 +328,7 @@ void VarDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv, tr::Level *level,
   llvm::Value *var_addr = frame_access->ToLLVMVal(rbp);
   
   // 4. 根据类型处理初始化值：IntTy 且是指针时需要加载值，其他类型直接存储指针
-  if (IS_INT_PTR_TYPE(val_ty)) {
+  if (IS_INT_PTR_TYPE(init_val_ty)) {
     init_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), init_val);
   }
   ir_builder->CreateStore(init_val, var_addr);
@@ -431,7 +443,7 @@ tr::ValAndTy *SubscriptVar::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   // 2. 获取下标值（整数索引）
   tr::ValAndTy *subscript_val_ty = subscript_->Translate(venv, tenv, level, errormsg);
   llvm::Value *index_val = subscript_val_ty->val_;
-  if (IS_INT_PTR_TYPE(subscript_val_ty->ty_)) {
+  if (IS_INT_PTR_TYPE(subscript_val_ty)) {
     index_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), index_val);
   }
   
@@ -512,7 +524,7 @@ tr::ValAndTy *CallExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
     tr::ValAndTy *arg_val_ty = arg->Translate(venv, tenv, level, errormsg);
     llvm::Value *arg_val = arg_val_ty->val_;
     // 对于 IntTy，如果是指针需要加载值
-    if (IS_INT_PTR_TYPE(arg_val_ty->ty_)) {
+    if (IS_INT_PTR_TYPE(arg_val_ty)) {
       arg_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), arg_val);
     }
     args.push_back(arg_val);
@@ -547,7 +559,7 @@ tr::ValAndTy *OpExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   llvm::Value *left_val = left_val_ty->val_;
   
   // 处理 left 的值（如果是指针，需要加载）
-  if (IS_INT_PTR_TYPE(left_val_ty->ty_)) {
+  if (IS_INT_PTR_TYPE(left_val_ty)) {
     left_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), left_val);
   }
   
@@ -584,7 +596,7 @@ tr::ValAndTy *OpExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
       ir_builder->SetInsertPoint(right_bb);
       tr::ValAndTy *right_val_ty = right_->Translate(venv, tenv, level, errormsg);
       llvm::Value *right_val = right_val_ty->val_;
-      if (IS_INT_PTR_TYPE(right_val_ty->ty_)) {
+      if (IS_INT_PTR_TYPE(right_val_ty)) {
         right_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), right_val);
       }
       // 将 right 的值转换为 i32
@@ -613,7 +625,7 @@ tr::ValAndTy *OpExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
       ir_builder->SetInsertPoint(right_bb);
       tr::ValAndTy *right_val_ty = right_->Translate(venv, tenv, level, errormsg);
       llvm::Value *right_val = right_val_ty->val_;
-      if (IS_INT_PTR_TYPE(right_val_ty->ty_)) {
+      if (IS_INT_PTR_TYPE(right_val_ty)) {
         right_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), right_val);
       }
       // 将 right 的值转换为 i32
@@ -646,7 +658,7 @@ tr::ValAndTy *OpExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   // 其他操作：需要翻译 right
   tr::ValAndTy *right_val_ty = right_->Translate(venv, tenv, level, errormsg);
   llvm::Value *right_val = right_val_ty->val_;
-  if (IS_INT_PTR_TYPE(right_val_ty->ty_)) {
+  if (IS_INT_PTR_TYPE(right_val_ty)) {
     right_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), right_val);
   }
 
@@ -723,7 +735,7 @@ tr::ValAndTy *RecordExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
     llvm::Value* efield_val = efield_val_ty->val_;
     field_val_tys.push_back({efield_val_ty->val_, efield_val_ty->ty_->GetLLVMType()});
 
-    if (IS_INT_PTR_TYPE(efield_val_ty->ty_)) {
+    if (IS_INT_PTR_TYPE(efield_val_ty)) {
       efield_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), efield_val);
     }
 
@@ -765,7 +777,7 @@ tr::ValAndTy *AssignExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
 
   llvm::Value *var_val = var_val_ty->val_;
   llvm::Value *exp_val = exp_val_ty->val_;
-  if (IS_INT_PTR_TYPE(exp_val_ty->ty_)) {
+  if (IS_INT_PTR_TYPE(exp_val_ty)) {
     exp_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), exp_val);
   }
 
@@ -790,7 +802,7 @@ tr::ValAndTy *IfExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   llvm::Value *test_val = test_val_ty->val_;
   
   // 如果条件值是指针类型（IntTy 的指针），需要加载值
-  if (IS_INT_PTR_TYPE(test_val_ty->ty_)) {
+  if (IS_INT_PTR_TYPE(test_val_ty)) {
     test_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), test_val);
   }
   
@@ -808,7 +820,7 @@ tr::ValAndTy *IfExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
     ir_builder->SetInsertPoint(then_bb);
     tr::ValAndTy *then_val_ty = then_->Translate(venv, tenv, level, errormsg);
     llvm::Value *then_val = then_val_ty ? then_val_ty->val_ : nullptr;
-    if (then_val && IS_INT_PTR_TYPE(then_val_ty->ty_)) {
+    if (then_val_ty && IS_INT_PTR_TYPE(then_val_ty)) {
       then_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), then_val);
     }
     ir_builder->CreateBr(next_bb);
@@ -817,7 +829,7 @@ tr::ValAndTy *IfExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
     ir_builder->SetInsertPoint(else_bb);
     tr::ValAndTy *else_val_ty = elsee_->Translate(venv, tenv, level, errormsg);
     llvm::Value *else_val = else_val_ty ? else_val_ty->val_ : nullptr;
-    if (else_val && IS_INT_PTR_TYPE(else_val_ty->ty_)) {
+    if (else_val_ty && IS_INT_PTR_TYPE(else_val_ty)) {
       else_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), else_val);
     }
     ir_builder->CreateBr(next_bb);
@@ -828,22 +840,111 @@ tr::ValAndTy *IfExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
       // 确定返回类型
       type::Ty *result_ty = then_val_ty ? then_val_ty->ty_ : type::VoidTy::Instance();
       
-      // 确保两个值的类型相同
-      llvm::Type *phi_type = then_val->getType();
-      if (phi_type != else_val->getType()) {
-        // 如果类型不同，尝试统一类型
-        if (then_val->getType() == ir_builder->getInt32Ty() && 
-            else_val->getType() == ir_builder->getInt32Ty()) {
-          phi_type = ir_builder->getInt32Ty();
-        } else {
-          // 简化处理：使用 then_val 的类型
-          phi_type = then_val->getType();
+      // 确保两个值的类型相同：统一类型
+      llvm::Type *then_type = then_val->getType();
+      llvm::Type *else_type = else_val->getType();
+      
+      // 输出初始类型信息
+      TIGER_LOG("IfExp", "Initial LLVM types - then_type=%s, else_type=%s", 
+                llvm_type_to_string(then_type).c_str(),
+                llvm_type_to_string(else_type).c_str());
+      TIGER_LOG("IfExp", "Initial Tiger types - then_ty LLVM=%s, else_ty LLVM=%s",
+                then_val_ty ? llvm_type_to_string(then_val_ty->ty_->GetLLVMType()).c_str() : "nullptr",
+                else_val_ty ? llvm_type_to_string(else_val_ty->ty_->GetLLVMType()).c_str() : "nullptr");
+      if (then_val_ty) {
+        TIGER_LOG("IfExp", "then_val_ty->ty_ is IntTy: %d, is pointer: %d, IS_INT_PTR_TYPE: %d",
+                  (typeid(*then_val_ty->ty_->ActualTy()) == typeid(type::IntTy)),
+                  then_val_ty->val_->getType()->isPointerTy(),
+                  IS_INT_PTR_TYPE(then_val_ty));
+      }
+      if (else_val_ty) {
+        TIGER_LOG("IfExp", "else_val_ty->ty_ is IntTy: %d, is pointer: %d, IS_INT_PTR_TYPE: %d",
+                  (typeid(*else_val_ty->ty_->ActualTy()) == typeid(type::IntTy)),
+                  else_val_ty->val_->getType()->isPointerTy(),
+                  IS_INT_PTR_TYPE(else_val_ty));
+      }
+      
+      if (then_type != else_type) {
+        TIGER_LOG("IfExp", "Type mismatch detected! then_type=%s, else_type=%s",
+                  llvm_type_to_string(then_type).c_str(),
+                  llvm_type_to_string(else_type).c_str());
+        
+        // 如果 then_val 需要加载（实际值是指针且 Tiger 类型是 IntTy）
+        if (then_val_ty && IS_INT_PTR_TYPE(then_val_ty)) {
+          TIGER_LOG("IfExp", "Loading then_val from pointer to i32 (IS_INT_PTR_TYPE=true)");
+          then_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), then_val);
+          then_type = ir_builder->getInt32Ty();
+          TIGER_LOG("IfExp", "After load, then_type=%s", llvm_type_to_string(then_type).c_str());
         }
+        
+        // 如果 else_val 需要加载（实际值是指针且 Tiger 类型是 IntTy）
+        if (else_val_ty && IS_INT_PTR_TYPE(else_val_ty)) {
+          TIGER_LOG("IfExp", "Loading else_val from pointer to i32 (IS_INT_PTR_TYPE=true)");
+          else_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), else_val);
+          else_type = ir_builder->getInt32Ty();
+          TIGER_LOG("IfExp", "After load, else_type=%s", llvm_type_to_string(else_type).c_str());
+        }
+        
+        // 检查加载后的类型
+        if (then_type != else_type) {
+          TIGER_LOG("IfExp", "ERROR: Type still mismatch after pointer loading! then_type=%s, else_type=%s",
+                    llvm_type_to_string(then_type).c_str(),
+                    llvm_type_to_string(else_type).c_str());
+        } else {
+          TIGER_LOG("IfExp", "Types match after pointer loading: %s", llvm_type_to_string(then_type).c_str());
+        }
+        
+        // 如果类型仍然不同，尝试类型转换
+        // if (then_type != else_type) {
+        //   // 优先统一为 i32
+        //   if (then_type == ir_builder->getInt32Ty()) {
+        //     // then_val 是 i32，将 else_val 转换为 i32
+        //     if (else_type->isIntegerTy()) {
+        //       else_val = ir_builder->CreateIntCast(else_val, ir_builder->getInt32Ty(), true);
+        //     } else {
+        //       // 其他类型，尝试 bitcast
+        //       else_val = ir_builder->CreateBitCast(else_val, ir_builder->getInt32Ty());
+        //     }
+        //     else_type = ir_builder->getInt32Ty();
+        //   } else if (else_type == ir_builder->getInt32Ty()) {
+        //     // else_val 是 i32，将 then_val 转换为 i32
+        //     if (then_type->isIntegerTy()) {
+        //       then_val = ir_builder->CreateIntCast(then_val, ir_builder->getInt32Ty(), true);
+        //     } else {
+        //       // 其他类型，尝试 bitcast
+        //       then_val = ir_builder->CreateBitCast(then_val, ir_builder->getInt32Ty());
+        //     }
+        //     then_type = ir_builder->getInt32Ty();
+        //   } else {
+        //     // 都不是 i32，尝试将 else_val 转换为 then_val 的类型
+        //     if (else_type->isIntegerTy() && then_type->isIntegerTy()) {
+        //       else_val = ir_builder->CreateIntCast(else_val, then_type, true);
+        //     } else {
+        //       else_val = ir_builder->CreateBitCast(else_val, then_type);
+        //     }
+        //     else_type = then_type;
+        //   }
+        // }
+      }
+      
+      // 现在两个值的类型应该相同了
+      llvm::Type *phi_type = then_val->getType();
+      llvm::Type *final_then_type = then_val->getType();
+      llvm::Type *final_else_type = else_val->getType();
+      
+      TIGER_LOG("IfExp", "Final types before PHI creation - then_type=%s, else_type=%s, phi_type=%s",
+                llvm_type_to_string(final_then_type).c_str(),
+                llvm_type_to_string(final_else_type).c_str(),
+                llvm_type_to_string(phi_type).c_str());
+      
+      if (final_then_type != final_else_type) {
+        TIGER_LOG("IfExp", "ERROR: Type mismatch before PHI creation! This will cause assertion failure!");
       }
       
       llvm::PHINode *phi = ir_builder->CreatePHI(phi_type, 2, "if_result");
       phi->addIncoming(then_val, then_bb);
       phi->addIncoming(else_val, else_bb);
+      TIGER_LOG("IfExp", "PHI node created successfully");
       return new tr::ValAndTy(phi, result_ty);
     } else {
       // 没有返回值（void）
@@ -890,7 +991,7 @@ tr::ValAndTy *WhileExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   ir_builder->SetInsertPoint(test_bb);
   tr::ValAndTy *test_val_ty = test_->Translate(venv, tenv, level, errormsg);
   llvm::Value *test_val = test_val_ty->val_;
-  if (IS_INT_PTR_TYPE(test_val_ty->ty_)) {
+  if (IS_INT_PTR_TYPE(test_val_ty)) {
     test_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), test_val);
   }
   llvm::Value *test_cond = tr::val_to_cond(test_val);
@@ -929,10 +1030,10 @@ tr::ValAndTy *ForExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   llvm::Value *hi_val = hi_val_ty->val_;
   
   // 如果是指针类型，需要加载值
-  if (IS_INT_PTR_TYPE(lo_val_ty->ty_)) {
+  if (IS_INT_PTR_TYPE(lo_val_ty)) {
     lo_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), lo_val);
   }
-  if (IS_INT_PTR_TYPE(hi_val_ty->ty_)) {
+  if (IS_INT_PTR_TYPE(hi_val_ty)) {
     hi_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), hi_val);
   }
   
@@ -1044,14 +1145,14 @@ tr::ValAndTy *ArrayExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   tr::ValAndTy *size_val_ty = size_->Translate(venv, tenv, level, errormsg);
   llvm::Value *size_val_ptr = size_val_ty->val_;
   llvm::Value *size_val = nullptr;
-  if (IS_INT_PTR_TYPE(size_val_ty->ty_)) {
+  if (IS_INT_PTR_TYPE(size_val_ty)) {
     size_val = ir_builder->CreateLoad(ir_builder->getInt64Ty(), size_val_ptr);
   }
-
+  
   tr::ValAndTy *init_val_ty = init_->Translate(venv, tenv, level, errormsg);
   llvm::Value *init_val_ptr = init_val_ty->val_;
   llvm::Value *init_val = nullptr;
-  if (IS_INT_PTR_TYPE(init_val_ty->ty_)) {
+  if (IS_INT_PTR_TYPE(init_val_ty)) {
     init_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), init_val_ptr);
   }
 
