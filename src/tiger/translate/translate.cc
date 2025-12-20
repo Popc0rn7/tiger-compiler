@@ -785,11 +785,17 @@ tr::ValAndTy *IfExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   TIGER_LOG("IfExp", "Translate");
   llvm::Function *current_func = ir_builder->GetInsertBlock()->getParent();
   // 1. 创建基本块
+  llvm::BasicBlock *test_bb = llvm::BasicBlock::Create(
+      ir_builder->getContext(), "if_test", current_func);
   llvm::BasicBlock *then_bb = llvm::BasicBlock::Create(
       ir_builder->getContext(), "if_then", current_func);
+  llvm::BasicBlock *else_bb = llvm::BasicBlock::Create(
+      ir_builder->getContext(), "if_else", current_func);
   llvm::BasicBlock *next_bb = llvm::BasicBlock::Create(
       ir_builder->getContext(), "if_next", current_func);
   
+  ir_builder->CreateBr(test_bb);
+  ir_builder->SetInsertPoint(test_bb);
   // 2. 翻译条件表达式
   tr::ValAndTy *test_val_ty = test_->Translate(venv, tenv, level, errormsg);
   llvm::Value *test_val = test_val_ty->val_;
@@ -802,10 +808,6 @@ tr::ValAndTy *IfExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   llvm::Value *test_cond = tr::val_to_cond(test_val);
   
   if (elsee_) {
-    // 有 else 分支
-    llvm::BasicBlock *else_bb = llvm::BasicBlock::Create(
-        ir_builder->getContext(), "if_else", current_func);
-    
     // 根据条件分支
     ir_builder->CreateCondBr(test_cond, then_bb, else_bb);
     
