@@ -131,26 +131,60 @@ type::Ty *CallExp::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv,
 type::Ty *OpExp::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv,
                             int labelcount, err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab4 code here */
-  // Fixme
-  type::Ty *left_ty = left_->SemAnalyze(venv, tenv, labelcount, errormsg)->ActualTy();
-  type::Ty *right_ty=right_->SemAnalyze(venv, tenv, labelcount, errormsg)->ActualTy();
+  type::Ty *left_ty = left_->SemAnalyze(venv, tenv, labelcount, errormsg);
+  type::Ty *right_ty = right_->SemAnalyze(venv, tenv, labelcount, errormsg);
+  
+  if (!left_ty || !right_ty) {
+    return type::IntTy::Instance();
+  }
+  
+  type::Ty *left_actual = left_ty->ActualTy();
+  type::Ty *right_actual = right_ty->ActualTy();
 
   if (oper_ == absyn::PLUS_OP || oper_ == absyn::MINUS_OP || oper_ == absyn::TIMES_OP || oper_ == absyn::DIVIDE_OP) {
-      
-    if (typeid(*left_ty) != typeid(type::IntTy)) {
-    errormsg->Error(left_->loc_,"integer required");
+    if (typeid(*left_actual) != typeid(type::IntTy)) {
+      errormsg->Error(left_->loc_, "integer required");
     }
-    if (typeid(*right_ty) != typeid(type::IntTy)) {
-    errormsg->Error(right_->loc_,"integer required");
+    if (typeid(*right_actual) != typeid(type::IntTy)) {
+      errormsg->Error(right_->loc_, "integer required");
+    }
+    return type::IntTy::Instance();
+  }
+  else if (oper_ == absyn::LT_OP || oper_ == absyn::LE_OP || oper_ == absyn::GT_OP || oper_ == absyn::GE_OP) {
+    // 比较运算符（<, <=, >, >=）只能用于整数
+    // 先检查类型是否匹配
+    if (!left_actual->IsSameType(right_actual)) {
+      errormsg->Error(loc_, "same type required");
+      return type::IntTy::Instance();
+    }
+    // 类型匹配后，检查是否是整数
+    if (typeid(*left_actual) != typeid(type::IntTy)) {
+      errormsg->Error(left_->loc_, "integer required");
+    }
+    if (typeid(*right_actual) != typeid(type::IntTy)) {
+      errormsg->Error(right_->loc_, "integer required");
+    }
+    return type::IntTy::Instance();
+  }
+  else if (oper_ == absyn::EQ_OP || oper_ == absyn::NEQ_OP) {
+    // 相等/不等运算符：允许 nil 与 record/array 比较
+    if (!left_actual->IsSameType(right_actual)) {
+      errormsg->Error(loc_, "same type required");
+    }
+    return type::IntTy::Instance();
+  }
+  else if (oper_ == absyn::AND_OP || oper_ == absyn::OR_OP) {
+    // 逻辑运算符：两个操作数都应该是整数（在Tiger中，0表示false，非0表示true）
+    if (typeid(*left_actual) != typeid(type::IntTy)) {
+      errormsg->Error(left_->loc_, "integer required");
+    }
+    if (typeid(*right_actual) != typeid(type::IntTy)) {
+      errormsg->Error(right_->loc_, "integer required");
     }
     return type::IntTy::Instance();
   }
   else {
-    if (!left_ty->IsSameType(right_ty)) {
-      errormsg->Error(loc_, "same type required");
-      return type::IntTy::Instance();
-    }
-    return left_ty;
+    return type::IntTy::Instance();
   }
 }
 
@@ -211,7 +245,11 @@ type::Ty *IfExp::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv,
                             int labelcount, err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab4 code here */
   type::Ty *test_ty = test_->SemAnalyze(venv, tenv, labelcount, errormsg);
-  if (typeid(*test_ty) != typeid(type::IntTy)) {
+  if (!test_ty) {
+    test_ty = type::IntTy::Instance();
+  }
+  type::Ty *test_actual = test_ty->ActualTy();
+  if (typeid(*test_actual) != typeid(type::IntTy)) {
     errormsg->Error(test_->loc_, "integer required");
   }
 
@@ -238,8 +276,12 @@ type::Ty *WhileExp::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv,
     errormsg->Error(test_->loc_, "integer required");
   }
 
-  type::Ty *body_ty = body_->SemAnalyze(venv, tenv, labelcount, errormsg);
-  if (typeid(*body_ty) != typeid(type::VoidTy)) {
+  // 循环体内传递 labelcount + 1，使得 break 语句能够正确识别在循环中
+  type::Ty *body_ty = body_->SemAnalyze(venv, tenv, labelcount + 1, errormsg);
+  if (!body_ty) {
+    body_ty = type::VoidTy::Instance();
+  }
+  if (typeid(*body_ty->ActualTy()) != typeid(type::VoidTy)) {
     errormsg->Error(body_->loc_, "while body must produce no value");
   }
 
@@ -488,6 +530,8 @@ type::Ty *RecordTy::SemAnalyze(env::TEnvPtr tenv,
     type::Ty *field_type = tenv->Look(field->typ_);
     if (!field_type) {
       errormsg->Error(field->loc_, "undefined type %s", field->typ_->Name().data());
+      // 即使类型未定义，也添加一个占位符，避免后续处理出错
+      type_field_list->Append(new type::Field{field->name_, type::IntTy::Instance()});
     } else {
       type_field_list->Append(new type::Field{field->name_, field_type});
     }
