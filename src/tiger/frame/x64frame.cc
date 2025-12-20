@@ -149,7 +149,7 @@ frame::Frame *NewFrame(temp::Label *name, std::list<bool> formals) {
   X64Frame *frame = new X64Frame(name, formals_list);
   
   // 为每个 formal 创建 Access
-  int offset = 16;
+  int offset = 8;
   for (bool escape : formals) {
     auto access = new InFrameAccess(offset, frame);
     offset += reg_manager->WordSize();

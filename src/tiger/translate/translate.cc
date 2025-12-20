@@ -213,7 +213,9 @@ void FunctionDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
     //TIGER_LOG("FunctionDec", "Set insert point to entry_bb of '%s'", funName.c_str());
 
     // 6. 处理函数参数（第一个参数是static_link）
-    size_t current_offset = 16;
+
+    // 7. 处理函数参数（第一个参数是static_link）
+    size_t current_offset = 8;
     auto param_it = function->params_->GetList().begin();
     auto arg_it = func->arg_begin();
     auto frame_access_it = func_level->frame()->Formals()->begin();
@@ -370,8 +372,10 @@ tr::ValAndTy *SimpleVar::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   auto access_level = var_entry->access_->level_;
   auto frame_access = var_entry->access_->access_;
 
-  // level up
+  // 获取当前函数的栈指针
   llvm::Value *cur_rbp = ir_builder->CreateCall(tr::TigerIntrinsics[tr::TIGER_READSP], {});
+
+  // level up
   while (access_level != level) {
     // get rbp from static link
     frame::Access *static_link = level->frame()->Formals()->front();
@@ -516,7 +520,7 @@ tr::ValAndTy *CallExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
     tr::Level *current_level = level;
     tr::Level *callee_parent_level = fun_entry->level_->parent();
     
-    // 从当前的 RSP（栈帧指针）开始
+    // 从当前的栈指针开始
     llvm::Value *static_link = ir_builder->CreateCall(tr::TigerIntrinsics[tr::TIGER_READSP], {});
     
     // 遍历 parent level，直到找到匹配的 level
