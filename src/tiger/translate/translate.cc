@@ -169,7 +169,7 @@ void FunctionDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
 
     llvm::FunctionType *func_type = llvm::FunctionType::get(
         result_ty->GetLLVMType(), formals_tys, false);
-    // Tiger 定义的函数使用 InternalLinkage（private，只在本模块可见）
+    // Tiger 定义的函数使用 InternalLinkage（Internal，只在本模块可见）
     llvm::Function *func = llvm::Function::Create(
         func_type, llvm::Function::InternalLinkage, funName, ir_module);
 
@@ -177,7 +177,7 @@ void FunctionDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
     std::list<bool> escaped_formals;
     escaped_formals.push_back(true);  // static_link (第一个参数)
     for (auto param : function->params_->GetList()) {
-      escaped_formals.push_back(true);  // 函数参数都标记为逃逸
+      escaped_formals.push_back(param->escape_);  // 函数参数都标记为逃逸
     }
     tr::Level *func_level = new tr::Level(
         frame::NewFrame(temp::LabelFactory::NamedLabel(funName), escaped_formals), 
@@ -213,7 +213,7 @@ void FunctionDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
     TIGER_LOG("FunctionDec", "Set insert point to entry_bb of '%s'", funName.c_str());
 
     // 6. 处理函数参数（第一个参数是static_link）
-    size_t current_offset = 0;
+    size_t current_offset = 16;
     auto param_it = function->params_->GetList().begin();
     auto arg_it = func->arg_begin();
     auto frame_access_it = func_level->frame()->Formals()->begin();
@@ -397,19 +397,17 @@ tr::ValAndTy *FieldVar::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   TIGER_LOG("FieldVar", "Translate");
   tr::ValAndTy *var_val_ty = var_->Translate(venv, tenv, level, errormsg);
   type::RecordTy *record_ty = static_cast<type::RecordTy *>(var_val_ty->ty_->ActualTy());
-  llvm::Value *record_addr = var_val_ty->val_;
-  llvm::Value *record_ptr = ir_builder->CreateIntToPtr(record_addr, ir_builder->getPtrTy());
+  llvm::Value *record_ptr = ir_builder->CreateLoad(ir_builder->getPtrTy(), var_val_ty->val_);
   llvm::Value *field_ptr = record_ptr;
 
   // look up field
   auto fields = record_ty->fields_->GetList();
-  int i = 1;  // 第一个字段是 static pointer，从索引 1 开始
+  int i = 0;
   for (auto field : fields) {
     if (field->name_ == sym_) {
-      // 使用字节偏移访问字段，每个字段 8 字节对齐
-      llvm::Value *offset = ir_builder->getInt64(i * 8);
-      llvm::Value *result_ptr = ir_builder->CreateGEP(ir_builder->getInt8Ty(), field_ptr, offset);
-      return new tr::ValAndTy(result_ptr, field->ty_);
+      llvm::Value *offset = ir_builder->getInt64(i);
+      llvm::Value *result_ptr = ir_builder->CreateGEP(ir_builder->getInt64Ty(), field_ptr, offset);
+      return new tr::ValAndTy(result_ptr, field->ty_->ActualTy());
     }
     i++;
   }
@@ -426,7 +424,8 @@ tr::ValAndTy *SubscriptVar::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   // 1. 获取数组变量的值（指针）
   tr::ValAndTy *var_val_ty = var_->Translate(venv, tenv, level, errormsg);
   type::ArrayTy *array_ty = static_cast<type::ArrayTy *>(var_val_ty->ty_->ActualTy());
-  llvm::Value *array_ptr = var_val_ty->val_;
+  llvm::Value *array_addr = var_val_ty->val_;
+  llvm::Value *array_ptr = ir_builder->CreateIntToPtr(array_addr, ir_builder->getPtrTy());
   
   // 2. 获取下标值（整数索引）
   tr::ValAndTy *subscript_val_ty = subscript_->Translate(venv, tenv, level, errormsg);
@@ -434,9 +433,11 @@ tr::ValAndTy *SubscriptVar::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   if (IS_INT_PTR_TYPE(subscript_val_ty)) {
     index_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), index_val);
   }
-  
+  index_val = ir_builder->CreateZExt(index_val, ir_builder->getInt64Ty());
+  // index_val = ir_builder->CreateAdd(index_val, ir_builder->getInt64(1));
+
   // 3. 获取数组元素类型
-  llvm::Type *element_llvm_type = array_ptr->getType();
+  llvm::Type *element_llvm_type = ir_builder->getInt64Ty();
   
   // 4. 计算元素地址：array_ptr + index * element_size
   llvm::Value *element_ptr = ir_builder->CreateGEP(
@@ -444,7 +445,7 @@ tr::ValAndTy *SubscriptVar::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
       array_ptr,
       index_val
   );
-  
+
   return new tr::ValAndTy(element_ptr, array_ty->ty_->ActualTy());
 }
 
@@ -493,17 +494,29 @@ tr::ValAndTy *CallExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   auto fun_entry = static_cast<env::FunEntry *>(entry);
   type::Ty *result_ty = fun_entry->result_;
   llvm::Function *func = fun_entry->func_;
-  // 获取当前函数名（用于追踪调用栈）
-  std::string caller_name = "unknown";
-  if (ir_builder->GetInsertBlock() && ir_builder->GetInsertBlock()->getParent()) {
-    caller_name = ir_builder->GetInsertBlock()->getParent()->getName().str();
-  }
-  TIGER_LOG("CallExp", "[%s] Calling function: %s", caller_name.c_str(), func_->Name().c_str());
 
   // 1. add static_link parameter
   std::vector<llvm::Value *> args;
   if (func->getLinkage() != llvm::Function::ExternalLinkage) {
+    // 获取当前 level 和被调用函数的父 level
+    tr::Level *current_level = level;
+    tr::Level *callee_parent_level = fun_entry->level_->parent();
+    
+    // 从当前的 RSP（栈帧指针）开始
     llvm::Value *static_link = ir_builder->CreateCall(tr::TigerIntrinsics[tr::TIGER_READSP], {});
+    
+    // 遍历 parent level，直到找到匹配的 level
+    while (current_level != callee_parent_level) {
+      // 获取当前 level 的 static_link 地址
+      frame::Access *static_link_access = current_level->frame()->Formals()->front();
+      llvm::Value *static_link_addr = static_link_access->ToLLVMVal(static_link);
+      llvm::Value *static_link_ptr = ir_builder->CreateIntToPtr(static_link_addr, ir_builder->getPtrTy());
+      // 从地址加载 static_link 值（i64）
+      static_link = ir_builder->CreateLoad(ir_builder->getInt64Ty(), static_link_ptr);
+      // 向上移动到父级 level
+      current_level = current_level->parent();
+    }
+    
     args.push_back(static_link);
   }
   
@@ -516,14 +529,6 @@ tr::ValAndTy *CallExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
       arg_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), arg_val);
     }
     args.push_back(arg_val);
-  }
-  
-  // 验证参数数量是否匹配
-  llvm::FunctionType *func_type = func->getFunctionType();
-  size_t expected_args = func_type->getNumParams();
-  if (args.size() != expected_args) {
-    TIGER_LOG("CallExp", "ERROR: argument count mismatch! expected=%zu, got=%zu", 
-              expected_args, args.size());
   }
   
   // 3. 调用函数
@@ -594,13 +599,14 @@ tr::ValAndTy *OpExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
         // 如果不是 i32，转换为 i32（用于 phi 节点）
         right_val = ir_builder->CreateIntCast(right_val, ir_builder->getInt32Ty(), true);
       }
+      llvm::BasicBlock *end_right = ir_builder->GetInsertBlock();
       ir_builder->CreateBr(result_bb);
       
       // result_bb: 使用 phi 节点合并两个路径的值
       ir_builder->SetInsertPoint(result_bb);
       llvm::PHINode *phi = ir_builder->CreatePHI(ir_builder->getInt32Ty(), 2, "and_result");
       phi->addIncoming(ir_builder->getInt32(0), current_bb);  // left 是 false，返回 0
-      phi->addIncoming(right_val, right_bb);                  // left 是 true，返回 right 的值
+      phi->addIncoming(right_val, end_right);                  // left 是 true，返回 right 的值
       
       return new tr::ValAndTy(phi, type::IntTy::Instance());
       
@@ -622,6 +628,7 @@ tr::ValAndTy *OpExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
       } else if (right_val->getType() != ir_builder->getInt32Ty()) {
         right_val = ir_builder->CreateIntCast(right_val, ir_builder->getInt32Ty(), true);
       }
+      llvm::BasicBlock *end_right = ir_builder->GetInsertBlock();
       ir_builder->CreateBr(result_bb);
       
       // result_bb: 使用 phi 节点合并两个路径的值
@@ -637,7 +644,7 @@ tr::ValAndTy *OpExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
       // 如果 left 是 true，返回 1（非零值），否则返回 right 的值
       llvm::Value *left_true = ir_builder->getInt32(1);
       phi->addIncoming(left_true, current_bb);  // left 是 true，返回 1
-      phi->addIncoming(right_val, right_bb);     // left 是 false，返回 right 的值
+      phi->addIncoming(right_val, end_right);     // left 是 false，返回 right 的值
       
       return new tr::ValAndTy(phi, type::IntTy::Instance());
     }
@@ -728,18 +735,13 @@ tr::ValAndTy *RecordExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
     }
 
     // 使用字节偏移访问字段，每个字段 8 字节对齐
-    llvm::Value *field_offset = ir_builder->getInt64(i * 8);
-    llvm::Value* field_ptr = ir_builder->CreateGEP(ir_builder->getInt8Ty(), record_ptr, field_offset);
+    llvm::Value *field_offset = ir_builder->getInt64(i);
+    llvm::Value* field_ptr = ir_builder->CreateGEP(ir_builder->getInt64Ty(), record_ptr, field_offset);
 
     ir_builder->CreateStore(efield_val, field_ptr);
     i++;
   }
 
-  llvm::Value* sp = ir_builder->CreateCall(tr::TigerIntrinsics[tr::TIGER_READSP], {});
-  // Fixme: How to locate stack offset
-  llvm::Value* offset = llvm::ConstantInt::get(ir_builder->getInt64Ty(), level->frame()->offset_);
-  llvm::Value* record_sp = ir_builder->CreateAdd(sp, offset);
-  ir_builder->CreateStore(record_sp, ir_builder->CreateStructGEP(record_ty->GetLLVMType(), record_ptr, 0));
   return new tr::ValAndTy(record_ptr, record_ty);
 }
 
@@ -765,7 +767,10 @@ tr::ValAndTy *AssignExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
 
   llvm::Value *var_val = var_val_ty->val_;
   llvm::Value *exp_val = exp_val_ty->val_;
-  if (IS_INT_PTR_TYPE(exp_val_ty)) {
+  
+  if (typeid(*var_) == typeid(SubscriptVar)) {
+    exp_val = ir_builder->CreateZExt(exp_val, ir_builder->getInt64Ty());
+  } else if (IS_INT_PTR_TYPE(exp_val_ty)) {
     exp_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), exp_val);
   }
 
@@ -1053,15 +1058,17 @@ tr::ValAndTy *ArrayExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   tr::ValAndTy *size_val_ty = size_->Translate(venv, tenv, level, errormsg);
   llvm::Value *size_val = size_val_ty->val_;
   if (IS_INT_PTR_TYPE(size_val_ty)) {
-    size_val = ir_builder->CreateLoad(ir_builder->getInt64Ty(), size_val);
+    size_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), size_val);
   }
   
   tr::ValAndTy *init_val_ty = init_->Translate(venv, tenv, level, errormsg);
   llvm::Value *init_val = init_val_ty->val_;
   if (IS_INT_PTR_TYPE(init_val_ty)) {
-    init_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), init_val);
+    init_val = ir_builder->CreateLoad(ir_builder->getInt64Ty(), init_val);
   }
+  init_val = ir_builder->CreateZExt(init_val, ir_builder->getInt64Ty());
 
+  // init_array(int size, long init) -> (i32, i64)
   llvm::Value *array_address = ir_builder->CreateCall(tr::TigerIntrinsics[tr::INIT_ARRAY], {size_val, init_val});
   llvm::Value *array_ptr = ir_builder->CreateIntToPtr(array_address, ir_builder->getPtrTy());
   return new tr::ValAndTy(array_ptr, array_ty);
