@@ -923,8 +923,13 @@ tr::ValAndTy *WhileExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   // 循环体
   ir_builder->SetInsertPoint(body_bb);
   tr::ValAndTy *body_val_ty = body_->Translate(venv, tenv, level, errormsg);
-  // 循环体执行完后，跳回循环条件检查
-  ir_builder->CreateBr(test_bb);
+  
+  // 检查循环体是否以终止指令结束（如 break 会跳转到循环退出）
+  llvm::BasicBlock *body_end = ir_builder->GetInsertBlock();
+  if (!body_end->getTerminator()) {
+    // 循环体执行完后，跳回循环条件检查
+    ir_builder->CreateBr(test_bb);
+  }
   
   // 循环后
   ir_builder->SetInsertPoint(next_bb);
@@ -990,16 +995,24 @@ tr::ValAndTy *ForExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   ir_builder->SetInsertPoint(body_bb);
   tr::ValAndTy *body_val_ty = body_->Translate(venv, tenv, level, errormsg);
   
-  // 10. 递增循环变量：var := var + 1
-  // 需要重新加载循环变量的当前值（因为 var_val 是在 test_bb 中定义的）
+  // 10. 创建递增块
+  llvm::BasicBlock *increment_bb = llvm::BasicBlock::Create(
+      ir_builder->getContext(), "for_increment", current_func);
+
+  // 11. 处理循环体结束后的跳转：如果当前块没有终止指令，则跳转到递增块
+  llvm::BasicBlock *body_end = ir_builder->GetInsertBlock();
+  if (!body_end->getTerminator()) {
+    ir_builder->CreateBr(increment_bb);
+  }
+
+  // 12. 在递增块中：递增循环变量并跳回测试块
+  ir_builder->SetInsertPoint(increment_bb);
   llvm::Value *var_val_current = ir_builder->CreateLoad(ir_builder->getInt32Ty(), var_addr);
   llvm::Value *var_val_inc = ir_builder->CreateAdd(var_val_current, ir_builder->getInt32(1));
   ir_builder->CreateStore(var_val_inc, var_addr);
-  
-  // 11. 循环体执行完后，跳回循环条件检查
   ir_builder->CreateBr(test_bb);
   
-  // 12. 循环后
+  // 13. 循环后
   ir_builder->SetInsertPoint(next_bb);
   venv->EndScope();
   // 恢复旧的循环退出基本块
