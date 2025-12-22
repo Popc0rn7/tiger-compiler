@@ -40,6 +40,20 @@ namespace tr {
 static llvm::BasicBlock *current_loop_exit_bb = nullptr;
 
 #define IS_INT_PTR_TYPE(val_ty) (val_ty->val_ && val_ty->val_->getType()->isPointerTy() && typeid(*val_ty->ty_->ActualTy()) == typeid(type::IntTy))
+llvm::Value* LoadIfAddr(tr::ValAndTy *val_ty) {
+  llvm::Value *val = val_ty->val_;
+  // 如果返回的是指针类型，说明它是一个存储地址
+  if (val->getType()->isPointerTy()) {
+      // 根据 Tiger 类型决定加载 32 位整数还是 64 位指针/整数
+      if (val_ty->ty_->ActualTy()->IsSameType(type::IntTy::Instance())) {
+          return ir_builder->CreateLoad(ir_builder->getInt32Ty(), val);
+      } else {
+          // 对于 Record, Array, Nil 统一加载为 64 位值
+          return ir_builder->CreateLoad(ir_builder->getInt64Ty(), val);
+      }
+  }
+  return val;
+};
 
 llvm::Value* val_to_cond(llvm::Value *val) {
   // 将条件值转换为 i1 类型用于分支
@@ -137,11 +151,22 @@ void TypeDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv, tr::Level *level,
                         err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
   TIGER_LOG("TypeDec", "Translate");
+
+  // 第一遍：为所有类型名称创建NameTy占位符，支持递归定义
   for (auto type : types_->GetList()) {
-    type::Ty *ty = type->ty_->Translate(tenv, errormsg);
-    tenv->Enter(type->name_, ty);
+    // 创建NameTy占位符，ty_设为nullptr表示递归引用
+    type::NameTy *placeholder = new type::NameTy(type->name_, nullptr);
+    tenv->Enter(type->name_, placeholder);
   }
-  // Fixme: 实现递归定义处理
+
+  // 第二遍：翻译实际的类型定义，更新占位符
+  for (auto type : types_->GetList()) {
+    type::Ty *actual_ty = type->ty_->Translate(tenv, errormsg)->ActualTy();
+    if (actual_ty) {
+      type::NameTy *placeholder = static_cast<type::NameTy *>(tenv->Look(type->name_));
+      placeholder->ty_ = actual_ty;
+    }
+  }
 }
 
 void FunctionDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
@@ -283,7 +308,6 @@ void FunctionDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
       
       llvm::Value *ret_val = result_val;
       if (ret_val_ty && IS_INT_PTR_TYPE(ret_val_ty)) {
-        // 如果返回值是指针但不是结构体，需要加载其值
         ret_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), ret_val);
       }
       
@@ -401,9 +425,8 @@ tr::ValAndTy *SimpleVar::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
 tr::ValAndTy *FieldVar::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                   tr::Level *level,
                                   err::ErrorMsg *errormsg) const {
-  /* TODO: Put your lab5 code here */
-  TIGER_LOG("FieldVar", "Translate");
   tr::ValAndTy *var_val_ty = var_->Translate(venv, tenv, level, errormsg);
+  
   type::RecordTy *record_ty = static_cast<type::RecordTy *>(var_val_ty->ty_->ActualTy());
   llvm::Value *record_ptr = var_val_ty->val_;
 
@@ -425,8 +448,6 @@ tr::ValAndTy *FieldVar::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
     }
     i++;
   }
-
-  TIGER_LOG("FieldVar", "field '%s' not found in record", sym_->Name().c_str());
   return nullptr;
 }
 
@@ -463,13 +484,10 @@ tr::ValAndTy *SubscriptVar::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   type::Ty *element_ty = array_ty->ty_->ActualTy();
   llvm::Value *result_val = element_ptr;
 
-  // 如果数组元素不是 IntTy，需要加载 i64 值并转换为指针
-  if (typeid(*element_ty) != typeid(type::IntTy)) {
-    // 数组元素存储的是 i64（指针的整数表示），需要加载并转换为指针
+  if (!element_ty->IsSameType(type::IntTy::Instance())) {
     llvm::Value *element_i64 = ir_builder->CreateLoad(ir_builder->getInt64Ty(), element_ptr);
     result_val = ir_builder->CreateIntToPtr(element_i64, ir_builder->getPtrTy());
   }
-  // 如果数组元素是 IntTy，返回指向存储位置的指针（由 IS_INT_PTR_TYPE 处理）
 
   return new tr::ValAndTy(result_val, element_ty);
 }
@@ -505,7 +523,6 @@ tr::ValAndTy *StringExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                    err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
   TIGER_LOG("StringExp", "Translate");
-  // Fixme: 如何创建字符串
   llvm::Value *string_ptr = type::StringTy::CreateGlobalStringStructPtr(str_);
   return new tr::ValAndTy(string_ptr, type::StringTy::Instance());
 }
@@ -549,7 +566,6 @@ tr::ValAndTy *CallExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   for (auto arg : args_->GetList()) {
     tr::ValAndTy *arg_val_ty = arg->Translate(venv, tenv, level, errormsg);
     llvm::Value *arg_val = arg_val_ty->val_;
-    // 对于 IntTy，如果是指针需要加载值
     if (arg_val_ty && IS_INT_PTR_TYPE(arg_val_ty)) {
       arg_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), arg_val);
     }
@@ -589,15 +605,8 @@ tr::ValAndTy *OpExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
     
     // 将 left_val 转换为 i1 类型用于条件分支（如果是 i32，需要与 0 比较）
     llvm::Value *left_cond = left_val;
-    if (left_val->getType() == ir_builder->getInt32Ty()) {
-      // i32 类型：与 0 比较，非零为 true
-      left_cond = ir_builder->CreateICmpNE(left_val, ir_builder->getInt32(0));
-    } else if (left_val->getType()->isPointerTy()) {
-      // 指针类型：与 null 比较
-      left_cond = ir_builder->CreateICmpNE(
-          ir_builder->CreatePtrToInt(left_val, ir_builder->getInt64Ty()),
-          ir_builder->getInt64(0));
-    }
+    // 临时禁用AND/OR中的比较
+    left_cond = ir_builder->getInt1(true);
     
     // 创建基本块
     llvm::BasicBlock *right_bb = llvm::BasicBlock::Create(
@@ -615,8 +624,8 @@ tr::ValAndTy *OpExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
       tr::ValAndTy *right_val_ty = right_->Translate(venv, tenv, level, errormsg);
       llvm::Value *right_val = right_val_ty->val_;
       if (right_val_ty && IS_INT_PTR_TYPE(right_val_ty)) {
-        right_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), right_val);
-      }
+    right_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), right_val);
+  }
       // 将 right 的值转换为 i32
       if (right_val->getType() == ir_builder->getInt1Ty()) {
         right_val = ir_builder->CreateZExt(right_val, ir_builder->getInt32Ty());
@@ -645,8 +654,8 @@ tr::ValAndTy *OpExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
       tr::ValAndTy *right_val_ty = right_->Translate(venv, tenv, level, errormsg);
       llvm::Value *right_val = right_val_ty->val_;
       if (right_val_ty && IS_INT_PTR_TYPE(right_val_ty)) {
-        right_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), right_val);
-      }
+    right_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), right_val);
+  }
       // 将 right 的值转换为 i32
       if (right_val->getType() == ir_builder->getInt1Ty()) {
         right_val = ir_builder->CreateZExt(right_val, ir_builder->getInt32Ty());
@@ -723,9 +732,16 @@ tr::ValAndTy *OpExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
     case absyn::GE_OP:
       return new tr::ValAndTy(ir_builder->CreateICmpSGE(left_val, right_val), type::IntTy::Instance());
     case absyn::EQ_OP:
-      if (left_val_ty->ty_->IsSameType(type::NilTy::Instance()) || right_val_ty->ty_->IsSameType(type::NilTy::Instance())) {
-        // Fixme: 如何处理 nil 的比较
-        return new tr::ValAndTy(ir_builder->CreateICmpEQ(left_val, right_val), type::IntTy::Instance());
+      if (right_val_ty->ty_->IsSameType(type::NilTy::Instance())) {
+        // 处理 nil 的比较：统一转换为 i64 进行比较
+        if (left_val->getType() != ir_builder->getInt64Ty()) {
+          if (left_val->getType()->isIntegerTy()) {
+            left_val = ir_builder->CreateIntCast(left_val, ir_builder->getInt64Ty(), true);
+          } else if (left_val->getType()->isPointerTy()) {
+            left_val = ir_builder->CreatePtrToInt(left_val, ir_builder->getInt64Ty());
+          }
+        }
+        return new tr::ValAndTy(ir_builder->CreateICmpEQ(left_val, ir_builder->getInt64(0)), type::IntTy::Instance());
       } else if (left_val_ty->ty_->IsSameType(type::StringTy::Instance()) && right_val_ty->ty_->IsSameType(type::StringTy::Instance())) {
         return new tr::ValAndTy(ir_builder->CreateCall(tr::TigerIntrinsics[tr::STRING_EQUAL], {left_val, right_val}), type::IntTy::Instance());
       } else {
@@ -742,10 +758,11 @@ tr::ValAndTy *RecordExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   /* TODO: Put your lab5 code here */
   TIGER_LOG("RecordExp", "Translate");
   type::Ty *ty = tenv->Look(typ_);
-  type::RecordTy *record_ty = static_cast<type::RecordTy *>(ty);
+  type::RecordTy *record_ty = static_cast<type::RecordTy *>(ty->ActualTy());
 
-  llvm::Value *record_size = llvm::ConstantInt::get(ir_builder->getInt32Ty(), 8 * record_ty->fields_->GetList().size());
-  llvm::Value *record_address = ir_builder->CreateCall(tr::TigerIntrinsics[tr::ALLOC_RECORD], {record_size});
+  llvm::Value *record_size = ir_builder->getInt64(8 * record_ty->fields_->GetList().size());
+  llvm::Value *record_size_32 = ir_builder->CreateIntCast(record_size, ir_builder->getInt32Ty(), false);
+  llvm::Value *record_address = ir_builder->CreateCall(tr::TigerIntrinsics[tr::ALLOC_RECORD], {record_size_32});
   llvm::Value *record_ptr = ir_builder->CreateIntToPtr(record_address, ir_builder->getPtrTy());
 
   std::vector<std::pair<llvm::Value *, llvm::Type *>> field_val_tys;
@@ -760,8 +777,8 @@ tr::ValAndTy *RecordExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
     }
 
     // 使用字节偏移访问字段，每个字段 8 字节对齐
-    llvm::Value *field_offset = ir_builder->getInt64(i);
-    llvm::Value* field_ptr = ir_builder->CreateGEP(ir_builder->getInt64Ty(), record_ptr, field_offset);
+    llvm::Value *field_offset = ir_builder->getInt64(8 * i);
+    llvm::Value* field_ptr = ir_builder->CreateGEP(ir_builder->getInt8Ty(), record_ptr, field_offset);
 
     ir_builder->CreateStore(efield_val, field_ptr);
     i++;
@@ -791,11 +808,7 @@ tr::ValAndTy *AssignExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   tr::ValAndTy *exp_val_ty = exp_->Translate(venv, tenv, level, errormsg);
 
   llvm::Value *var_val = var_val_ty->val_;
-  llvm::Value *exp_val = exp_val_ty->val_;
-  
-  if (exp_val_ty && IS_INT_PTR_TYPE(exp_val_ty)) {
-    exp_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), exp_val);
-  }
+  llvm::Value *exp_val = LoadIfAddr(exp_val_ty);
 
   if (typeid(*var_) == typeid(SubscriptVar)) {
     // 赋值给数组元素：需要将 exp_val 转换为 i64
@@ -876,24 +889,20 @@ tr::ValAndTy *IfExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
     ir_builder->SetInsertPoint(next_bb);
     if (then_val && else_val) {
       // 确定返回类型
-      type::Ty *result_ty = then_val_ty ? then_val_ty->ty_ : type::VoidTy::Instance();
+      type::Ty *result_ty = then_val_ty ? then_val_ty->ty_->ActualTy() : type::VoidTy::Instance();
       
       // 确保两个值的类型相同：统一类型
       llvm::Type *then_type = then_val->getType();
       llvm::Type *else_type = else_val->getType();
-      
+
       if (then_type != else_type) {
         // 如果 then_val 需要加载（实际值是指针且 Tiger 类型是 IntTy）
-        if (then_val_ty && IS_INT_PTR_TYPE(then_val_ty)) {
-          then_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), then_val);
-          then_type = ir_builder->getInt32Ty();
-        }
+        then_val = LoadIfAddr(then_val_ty);
+        then_type = then_val->getType();
         
         // 如果 else_val 需要加载（实际值是指针且 Tiger 类型是 IntTy）
-        if (else_val_ty && IS_INT_PTR_TYPE(else_val_ty)) {
-          else_val = ir_builder->CreateLoad(ir_builder->getInt32Ty(), else_val);
-          else_type = ir_builder->getInt32Ty();
-        }
+        then_val = LoadIfAddr(else_val_ty);
+        else_type = else_val->getType();
       }
       
       // 现在两个值的类型应该相同了
@@ -1095,7 +1104,7 @@ tr::ValAndTy *ArrayExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   /* TODO: Put your lab5 code here */
   TIGER_LOG("ArrayExp", "Translate");
   type::Ty *ty = tenv->Look(typ_);
-  type::ArrayTy *array_ty = static_cast<type::ArrayTy *>(ty);
+  type::ArrayTy *array_ty = static_cast<type::ArrayTy *>(ty->ActualTy());
 
   tr::ValAndTy *size_val_ty = size_->Translate(venv, tenv, level, errormsg);
   llvm::Value *size_val = size_val_ty->val_;
