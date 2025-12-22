@@ -39,13 +39,12 @@ namespace tr {
 // 用于跟踪当前循环的退出基本块（用于 break 语句）
 static llvm::BasicBlock *current_loop_exit_bb = nullptr;
 
-#define IS_INT_PTR_TYPE(val_ty) (val_ty->val_ && val_ty->val_->getType()->isPointerTy() && typeid(*val_ty->ty_->ActualTy()) == typeid(type::IntTy))
-
 llvm::Value* LoadRValue(tr::ValAndTy *val_ty) {
   if (!val_ty) return nullptr;
   llvm::Value *val = val_ty->val_;
-  // 如果返回的是指针类型，说明它是一个存储地址，需要加载实际值
-  if (val && val->getType()->isPointerTy()) {
+
+  // 如果返回的是左值，则需要加载实际值
+  if (val_ty->is_left_ && val && val->getType()->isPointerTy()) {
     type::Ty *actual_ty = val_ty->ty_->ActualTy();
     if (actual_ty->IsSameType(type::IntTy::Instance())) {
       return ir_builder->CreateLoad(ir_builder->getInt32Ty(), val);
@@ -418,7 +417,7 @@ tr::ValAndTy *SimpleVar::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   llvm::Value *var_ptr = ir_builder->CreateIntToPtr(var_addr, ir_builder->getPtrTy());
 
   // return pointer to variable
-  return new tr::ValAndTy(var_ptr, var_entry->ty_->ActualTy());
+  return new tr::ValAndTy(var_ptr, var_entry->ty_->ActualTy(), true);
 }
 
 tr::ValAndTy *FieldVar::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
@@ -438,7 +437,7 @@ tr::ValAndTy *FieldVar::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
     if (field->name_ == sym_) {
       llvm::Value *offset = ir_builder->getInt64(i);
       llvm::Value *result_ptr = ir_builder->CreateGEP(ir_builder->getInt64Ty(), field_ptr, offset);
-      return new tr::ValAndTy(result_ptr, field->ty_->ActualTy());
+      return new tr::ValAndTy(result_ptr, field->ty_->ActualTy(), true);
     }
     i++;
   }
@@ -476,7 +475,7 @@ tr::ValAndTy *SubscriptVar::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   type::Ty *element_ty = array_ty->ty_->ActualTy();
   llvm::Value *result_val = element_ptr;
 
-  return new tr::ValAndTy(element_ptr, element_ty);
+  return new tr::ValAndTy(element_ptr, element_ty, true);
 }
 
 tr::ValAndTy *VarExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
@@ -493,7 +492,7 @@ tr::ValAndTy *NilExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   /* TODO: Put your lab5 code here */
   TIGER_LOG("NilExp", "Translate");
   llvm::Value *nil_val = ir_builder->getInt64(0);
-  return new tr::ValAndTy(nil_val, type::NilTy::Instance());
+  return new tr::ValAndTy(nil_val, type::NilTy::Instance(), false);
 }
 
 tr::ValAndTy *IntExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
@@ -502,7 +501,7 @@ tr::ValAndTy *IntExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   /* TODO: Put your lab5 code here */
   TIGER_LOG("IntExp", "Translate");
   llvm::Value *int_val = ir_builder->getInt32(val_);
-  return new tr::ValAndTy(int_val, type::IntTy::Instance());
+  return new tr::ValAndTy(int_val, type::IntTy::Instance(), false);
 }
 
 tr::ValAndTy *StringExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
@@ -511,7 +510,7 @@ tr::ValAndTy *StringExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   /* TODO: Put your lab5 code here */
   TIGER_LOG("StringExp", "Translate");
   llvm::Value *string_ptr = type::StringTy::CreateGlobalStringStructPtr(str_);
-  return new tr::ValAndTy(string_ptr, type::StringTy::Instance());
+  return new tr::ValAndTy(string_ptr, type::StringTy::Instance(), false);
 }
 
 tr::ValAndTy *CallExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
@@ -563,9 +562,9 @@ tr::ValAndTy *CallExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   TIGER_LOG("CallExp", "Function returned: %s", func_->Name().c_str());
   // 4. 处理返回值
   if (result_ty->IsSameType(type::VoidTy::Instance())) {
-    return new tr::ValAndTy(nullptr, type::VoidTy::Instance());
+    return new tr::ValAndTy(nullptr, type::VoidTy::Instance(), false);
   }
-  return new tr::ValAndTy(call_ret, result_ty->ActualTy());
+  return new tr::ValAndTy(call_ret, result_ty->ActualTy(), false);
 }
 
 tr::ValAndTy *OpExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
@@ -617,7 +616,7 @@ tr::ValAndTy *OpExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
       phi->addIncoming(ir_builder->getInt32(0), current_bb);  // left 是 false，返回 0
       phi->addIncoming(right_val, end_right);                  // left 是 true，返回 right 的值
       
-      return new tr::ValAndTy(phi, type::IntTy::Instance());
+      return new tr::ValAndTy(phi, type::IntTy::Instance(), false);
       
     } else if (oper_ == absyn::OR_OP) {
       // OR: 如果 left 是 true，直接跳到 result_bb（返回 true/1）
@@ -653,7 +652,7 @@ tr::ValAndTy *OpExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
       phi->addIncoming(left_true, current_bb);  // left 是 true，返回 1
       phi->addIncoming(right_val, end_right);     // left 是 false，返回 right 的值
       
-      return new tr::ValAndTy(phi, type::IntTy::Instance());
+      return new tr::ValAndTy(phi, type::IntTy::Instance(), false);
     }
   }
   
@@ -681,23 +680,23 @@ tr::ValAndTy *OpExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
 
   switch (oper_) {
     case absyn::PLUS_OP:
-      return new tr::ValAndTy(ir_builder->CreateAdd(left_val, right_val), type::IntTy::Instance());
+      return new tr::ValAndTy(ir_builder->CreateAdd(left_val, right_val), type::IntTy::Instance(), false);
     case absyn::MINUS_OP:
-      return new tr::ValAndTy(ir_builder->CreateSub(left_val, right_val), type::IntTy::Instance());
+      return new tr::ValAndTy(ir_builder->CreateSub(left_val, right_val), type::IntTy::Instance(), false);
     case absyn::TIMES_OP:
-      return new tr::ValAndTy(ir_builder->CreateMul(left_val, right_val), type::IntTy::Instance());
+      return new tr::ValAndTy(ir_builder->CreateMul(left_val, right_val), type::IntTy::Instance(), false);
     case absyn::DIVIDE_OP:
-      return new tr::ValAndTy(ir_builder->CreateSDiv(left_val, right_val), type::IntTy::Instance());
+      return new tr::ValAndTy(ir_builder->CreateSDiv(left_val, right_val), type::IntTy::Instance(), false);
     case absyn::NEQ_OP:
-      return new tr::ValAndTy(ir_builder->CreateICmpNE(left_val, right_val), type::IntTy::Instance());
+      return new tr::ValAndTy(ir_builder->CreateICmpNE(left_val, right_val), type::IntTy::Instance(), false);
     case absyn::LT_OP:
-      return new tr::ValAndTy(ir_builder->CreateICmpSLT(left_val, right_val), type::IntTy::Instance());
+      return new tr::ValAndTy(ir_builder->CreateICmpSLT(left_val, right_val), type::IntTy::Instance(), false);
     case absyn::LE_OP:
-      return new tr::ValAndTy(ir_builder->CreateICmpSLE(left_val, right_val), type::IntTy::Instance());
+      return new tr::ValAndTy(ir_builder->CreateICmpSLE(left_val, right_val), type::IntTy::Instance(), false);
     case absyn::GT_OP:
-      return new tr::ValAndTy(ir_builder->CreateICmpSGT(left_val, right_val), type::IntTy::Instance());
+      return new tr::ValAndTy(ir_builder->CreateICmpSGT(left_val, right_val), type::IntTy::Instance(), false);
     case absyn::GE_OP:
-      return new tr::ValAndTy(ir_builder->CreateICmpSGE(left_val, right_val), type::IntTy::Instance());
+      return new tr::ValAndTy(ir_builder->CreateICmpSGE(left_val, right_val), type::IntTy::Instance(), false);
     case absyn::EQ_OP:
       if (right_val_ty->ty_->IsSameType(type::NilTy::Instance())) {
         // 处理 nil 的比较：统一转换为 i64 进行比较
@@ -708,11 +707,11 @@ tr::ValAndTy *OpExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
             left_val = ir_builder->CreatePtrToInt(left_val, ir_builder->getInt64Ty());
           }
         }
-        return new tr::ValAndTy(ir_builder->CreateICmpEQ(left_val, ir_builder->getInt64(0)), type::IntTy::Instance());
+        return new tr::ValAndTy(ir_builder->CreateICmpEQ(left_val, ir_builder->getInt64(0)), type::IntTy::Instance(), false);
       } else if (left_val_ty->ty_->IsSameType(type::StringTy::Instance()) && right_val_ty->ty_->IsSameType(type::StringTy::Instance())) {
-        return new tr::ValAndTy(ir_builder->CreateCall(tr::TigerIntrinsics[tr::STRING_EQUAL], {left_val, right_val}), type::IntTy::Instance());
+        return new tr::ValAndTy(ir_builder->CreateCall(tr::TigerIntrinsics[tr::STRING_EQUAL], {left_val, right_val}), type::IntTy::Instance(), false);
       } else {
-        return new tr::ValAndTy(ir_builder->CreateICmpEQ(left_val, right_val), type::IntTy::Instance());
+        return new tr::ValAndTy(ir_builder->CreateICmpEQ(left_val, right_val), type::IntTy::Instance(), false);
       }
     default:
       return nullptr;
@@ -747,7 +746,7 @@ tr::ValAndTy *RecordExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
     ir_builder->CreateStore(efield_val, field_ptr);
     i++;
   }
-  return new tr::ValAndTy(record_ptr, record_ty);
+  return new tr::ValAndTy(record_ptr, record_ty, false);
 }
 
 tr::ValAndTy *SeqExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
@@ -788,7 +787,7 @@ tr::ValAndTy *AssignExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   }
 
   ir_builder->CreateStore(exp_val, var_val);
-  return new tr::ValAndTy(nullptr, type::VoidTy::Instance());
+  return new tr::ValAndTy(nullptr, type::VoidTy::Instance(), false);
 }
 
 tr::ValAndTy *IfExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
@@ -866,10 +865,10 @@ tr::ValAndTy *IfExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
       llvm::PHINode *phi = ir_builder->CreatePHI(phi_type, 2, "if_result");
       phi->addIncoming(then_val, then_end);
       phi->addIncoming(else_val, else_end);
-      return new tr::ValAndTy(phi, then_val_ty->ty_->ActualTy());
+      return new tr::ValAndTy(phi, then_val_ty->ty_->ActualTy(), false);
     } else {
       // 没有返回值（void）
-      return new tr::ValAndTy(nullptr, type::VoidTy::Instance());
+      return new tr::ValAndTy(nullptr, type::VoidTy::Instance(), false);
     }
   } else {
     // 没有 else 分支
@@ -886,7 +885,7 @@ tr::ValAndTy *IfExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
     }
     
     ir_builder->SetInsertPoint(next_bb);
-    return new tr::ValAndTy(nullptr, type::VoidTy::Instance());
+    return new tr::ValAndTy(nullptr, type::VoidTy::Instance(), false);
   }
 }
 
@@ -932,7 +931,7 @@ tr::ValAndTy *WhileExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   // 恢复旧的循环退出基本块
   tr::current_loop_exit_bb = old_loop_exit;
   // while 表达式返回 void
-  return new tr::ValAndTy(nullptr, type::VoidTy::Instance());
+  return new tr::ValAndTy(nullptr, type::VoidTy::Instance(), false);
 }
 
 tr::ValAndTy *ForExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
@@ -941,7 +940,7 @@ tr::ValAndTy *ForExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   /* TODO: Put your lab5 code here */
   llvm::BasicBlock *current_bb = ir_builder->GetInsertBlock();
   if (!current_bb) {
-    return new tr::ValAndTy(nullptr, type::VoidTy::Instance());
+    return new tr::ValAndTy(nullptr, type::VoidTy::Instance(), false);
   }
   llvm::Function *current_func = current_bb->getParent();
   
@@ -1007,7 +1006,7 @@ tr::ValAndTy *ForExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   tr::current_loop_exit_bb = old_loop_exit;
   
   // for 表达式返回 void
-  return new tr::ValAndTy(nullptr, type::VoidTy::Instance());
+  return new tr::ValAndTy(nullptr, type::VoidTy::Instance(), false);
 }
 
 tr::ValAndTy *BreakExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
@@ -1019,7 +1018,7 @@ tr::ValAndTy *BreakExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
     // 跳转到当前循环的退出基本块
     ir_builder->CreateBr(tr::current_loop_exit_bb);
   }
-  return new tr::ValAndTy(nullptr, type::VoidTy::Instance());
+  return new tr::ValAndTy(nullptr, type::VoidTy::Instance(), false);
 }
 
 tr::ValAndTy *LetExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
@@ -1067,7 +1066,7 @@ tr::ValAndTy *ArrayExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   llvm::Value *array_address = ir_builder->CreateCall(tr::TigerIntrinsics[tr::INIT_ARRAY], {size_val, init_val});
   llvm::Value *array_ptr = ir_builder->CreateIntToPtr(array_address, ir_builder->getPtrTy());
 
-  return new tr::ValAndTy(array_ptr, array_ty);
+  return new tr::ValAndTy(array_ptr, array_ty, false);
 }
 
 tr::ValAndTy *VoidExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
@@ -1075,7 +1074,7 @@ tr::ValAndTy *VoidExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
                                  err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab5 code here */
   TIGER_LOG("VoidExp", "Translate");
-  return new tr::ValAndTy(nullptr, type::VoidTy::Instance());
+  return new tr::ValAndTy(nullptr, type::VoidTy::Instance(), false);
 }
 
 } // namespace absyn

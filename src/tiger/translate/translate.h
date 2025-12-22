@@ -25,8 +25,9 @@ class ValAndTy {
 public:
   type::Ty *ty_;
   llvm::Value *val_;
+  bool is_left_;
 
-  ValAndTy(llvm::Value *val, type::Ty *ty) : val_(val), ty_(ty) {}
+  ValAndTy(llvm::Value *val, type::Ty *ty, bool is_left = false) : val_(val), ty_(ty), is_left_(is_left) {}
 };
 
 class Level;
