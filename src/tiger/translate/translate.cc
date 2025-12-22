@@ -502,9 +502,7 @@ tr::ValAndTy *IntExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   /* TODO: Put your lab5 code here */
   TIGER_LOG("IntExp", "Translate");
   llvm::Value *int_val = ir_builder->getInt32(val_);
-  llvm::Value *int_val_stack = ir_builder->CreateCall(tr::TigerIntrinsics[tr::TIGER_ALLOCAI], {ir_builder->getInt64(8), ir_builder->getInt64(0)});
-  ir_builder->CreateStore(int_val, int_val_stack);
-  return new tr::ValAndTy(int_val_stack, type::IntTy::Instance());
+  return new tr::ValAndTy(int_val, type::IntTy::Instance());
 }
 
 tr::ValAndTy *StringExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
@@ -513,9 +511,7 @@ tr::ValAndTy *StringExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   /* TODO: Put your lab5 code here */
   TIGER_LOG("StringExp", "Translate");
   llvm::Value *string_ptr = type::StringTy::CreateGlobalStringStructPtr(str_);
-  llvm::Value *string_ptr_stack = ir_builder->CreateCall(tr::TigerIntrinsics[tr::TIGER_ALLOCAI], {ir_builder->getInt64(8), ir_builder->getInt64(0)});
-  ir_builder->CreateStore(string_ptr, string_ptr_stack);
-  return new tr::ValAndTy(string_ptr_stack, type::StringTy::Instance());
+  return new tr::ValAndTy(string_ptr, type::StringTy::Instance());
 }
 
 tr::ValAndTy *CallExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
@@ -751,11 +747,7 @@ tr::ValAndTy *RecordExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
     ir_builder->CreateStore(efield_val, field_ptr);
     i++;
   }
-
-  llvm::Value *record_ptr_stack = ir_builder->CreateCall(tr::TigerIntrinsics[tr::TIGER_ALLOCAI], {ir_builder->getInt64(8), ir_builder->getInt64(0)});
-  ir_builder->CreateStore(record_ptr, record_ptr_stack);
-
-  return new tr::ValAndTy(record_ptr_stack, record_ty);
+  return new tr::ValAndTy(record_ptr, record_ty);
 }
 
 tr::ValAndTy *SeqExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
@@ -1075,9 +1067,7 @@ tr::ValAndTy *ArrayExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   llvm::Value *array_address = ir_builder->CreateCall(tr::TigerIntrinsics[tr::INIT_ARRAY], {size_val, init_val});
   llvm::Value *array_ptr = ir_builder->CreateIntToPtr(array_address, ir_builder->getPtrTy());
 
-  llvm::Value *array_ptr_stack = ir_builder->CreateCall(tr::TigerIntrinsics[tr::TIGER_ALLOCAI], {ir_builder->getInt64(8), ir_builder->getInt64(0)});
-  ir_builder->CreateStore(array_ptr, array_ptr_stack);
-  return new tr::ValAndTy(array_ptr_stack, array_ty);
+  return new tr::ValAndTy(array_ptr, array_ty);
 }
 
 tr::ValAndTy *VoidExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
