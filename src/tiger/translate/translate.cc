@@ -245,21 +245,16 @@ void FunctionDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
     // 6. 处理函数参数（第一个参数是static_link）
 
     // 7. 处理函数参数（第一个参数是static_link）
-    size_t current_offset = 8;
+    size_t current_offset = 0;
     auto param_it = function->params_->GetList().begin();
     auto arg_it = func->arg_begin();
     auto frame_access_it = func_level->frame()->Formals()->begin();
     
     // 7. 使用 tiger.allocai 分配栈空间并存储静态链
-    // TigerInstSelectPass 里 frame_size 的计算是简单把 allocai 的 size 参数求和：
-    //   frame_size += size_v;
-    // 而我们这里的 offset 往往从 8 开始（与 frame/Formals 的布局一致），
-    // 如果 size 全是 8，则最大 offset 会落在 frame_size 边界上，导致越界写到返回地址附近并崩溃。
-    // 因此把静态链这一槽的 size 扩大 8 字节，用来“垫高” frame_size，保证 (max_offset + 8) <= frame_size。
     llvm::Value *static_link = &*arg_it;
     llvm::Value *static_link_ptr = ir_builder->CreateCall(
         tr::TigerIntrinsics[tr::TIGER_ALLOCAI],
-        {ir_builder->getInt64(16), ir_builder->getInt64(current_offset)});
+        {ir_builder->getInt64(8), ir_builder->getInt64(current_offset)});
     ir_builder->CreateStore(static_link, static_link_ptr);
 
     // 跳过 static_link（第一个元素）
@@ -289,24 +284,6 @@ void FunctionDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
       ++arg_it;
       ++frame_access_it;
       current_offset += 8;
-    }
-
-    // 8.5 关键修复：避免“locals 与 formals 的 offset 重叠”导致静态链/参数被覆盖
-    //
-    // 在当前 frame 实现里：
-    // - formals 的 offset 从 8 开始递增（见 frame::NewFrame）
-    // - locals 的 offset_ 从 0 开始递增（见 X64Frame::AllocLocal）
-    // 这会导致当函数体里声明多个局部变量时：
-    //   local #2 的 offset=8 会覆盖 static_link（formal #1）
-    //   local #3 的 offset=16 会覆盖第一个参数（formal #2）
-    // 从而在访问外层变量（解 static link）时发生段错误（qsort/queens/merge 等）。
-    //
-    // workaround：在翻译函数体之前，先“预占”若干个 local 槽位，把 offset_ 推到 formals 区域之后。
-    // 需要推到 (formals_cnt + 1) * word_size，保证第一个 local 不会落在最后一个 formal 上。
-    const int word_size = reg_manager->WordSize();
-    const int formals_cnt = static_cast<int>(func_level->frame()->Formals()->size());
-    for (int i = 0; i < formals_cnt + 1; i++) {
-      (void)func_level->frame()->AllocLocal(true);
     }
 
     // 9. 翻译函数体

@@ -149,12 +149,14 @@ frame::Frame *NewFrame(temp::Label *name, std::list<bool> formals) {
   X64Frame *frame = new X64Frame(name, formals_list);
   
   // 为每个 formal 创建 Access
-  int offset = 8;
+  int offset = 0;
   for (bool escape : formals) {
-    auto access = new InFrameAccess(offset, frame);
+    (void)escape; // 当前 Access 实现统一放入 frame
+    formals_list->push_back(new InFrameAccess(offset, frame));
     offset += reg_manager->WordSize();
-    formals_list->push_back(access);
   }
+  // offset设定为栈顶偏移量
+  frame->offset_ = offset;
   return frame;
 }
 } // namespace frame
