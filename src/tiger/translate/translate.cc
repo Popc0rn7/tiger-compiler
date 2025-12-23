@@ -250,11 +250,16 @@ void FunctionDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
     auto arg_it = func->arg_begin();
     auto frame_access_it = func_level->frame()->Formals()->begin();
     
-    // 7. 使用tiger.allocai分配栈空间并存储静态链
+    // 7. 使用 tiger.allocai 分配栈空间并存储静态链
+    // TigerInstSelectPass 里 frame_size 的计算是简单把 allocai 的 size 参数求和：
+    //   frame_size += size_v;
+    // 而我们这里的 offset 往往从 8 开始（与 frame/Formals 的布局一致），
+    // 如果 size 全是 8，则最大 offset 会落在 frame_size 边界上，导致越界写到返回地址附近并崩溃。
+    // 因此把静态链这一槽的 size 扩大 8 字节，用来“垫高” frame_size，保证 (max_offset + 8) <= frame_size。
     llvm::Value *static_link = &*arg_it;
     llvm::Value *static_link_ptr = ir_builder->CreateCall(
         tr::TigerIntrinsics[tr::TIGER_ALLOCAI],
-        {ir_builder->getInt64(8), ir_builder->getInt64(current_offset)});
+        {ir_builder->getInt64(16), ir_builder->getInt64(current_offset)});
     ir_builder->CreateStore(static_link, static_link_ptr);
 
     // 跳过 static_link（第一个元素）
@@ -284,6 +289,24 @@ void FunctionDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
       ++arg_it;
       ++frame_access_it;
       current_offset += 8;
+    }
+
+    // 8.5 关键修复：避免“locals 与 formals 的 offset 重叠”导致静态链/参数被覆盖
+    //
+    // 在当前 frame 实现里：
+    // - formals 的 offset 从 8 开始递增（见 frame::NewFrame）
+    // - locals 的 offset_ 从 0 开始递增（见 X64Frame::AllocLocal）
+    // 这会导致当函数体里声明多个局部变量时：
+    //   local #2 的 offset=8 会覆盖 static_link（formal #1）
+    //   local #3 的 offset=16 会覆盖第一个参数（formal #2）
+    // 从而在访问外层变量（解 static link）时发生段错误（qsort/queens/merge 等）。
+    //
+    // workaround：在翻译函数体之前，先“预占”若干个 local 槽位，把 offset_ 推到 formals 区域之后。
+    // 需要推到 (formals_cnt + 1) * word_size，保证第一个 local 不会落在最后一个 formal 上。
+    const int word_size = reg_manager->WordSize();
+    const int formals_cnt = static_cast<int>(func_level->frame()->Formals()->size());
+    for (int i = 0; i < formals_cnt + 1; i++) {
+      (void)func_level->frame()->AllocLocal(true);
     }
 
     // 9. 翻译函数体
@@ -328,6 +351,15 @@ void VarDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv, tr::Level *level,
   // 1. 分配局部变量的 Access
   frame::Access *frame_access = level->frame()->AllocLocal(escape_);
   tr::Access *var_access = new tr::Access(level, frame_access);
+
+  // 重要：TigerInstSelectPass 只根据 tiger.allocai 的 size 求和来决定函数栈帧大小。
+  // 但局部变量（AllocLocal）并不会自动生成 allocai，因此可能出现“我们用 readsp+offset 写局部变量，
+  // 但 pass 没给这个函数 sub 足够的 rsp 空间”，进而越界写到返回地址附近导致崩溃（bsearch/qsort 等）。
+  //
+  // 这里插入一个“占位”的 allocai（不使用返回值），只为了把 frame_size 增加一个 word。
+  // offset 取 0 即可（不影响语义），size 固定 8（word size）。
+  (void)ir_builder->CreateCall(tr::TigerIntrinsics[tr::TIGER_ALLOCAI],
+                               {ir_builder->getInt64(8), ir_builder->getInt64(0)});
   
   // 2. 确定变量类型
   type::Ty *val_ty = nullptr;
@@ -841,26 +873,48 @@ tr::ValAndTy *IfExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
     // 合并基本块：使用 phi 节点合并两个分支的值
     ir_builder->SetInsertPoint(next_bb);
     if (then_val && else_val) {
+      // 根据 Tiger 类型把 then/else 统一到正确的 LLVM 类型：
+      // - int: i32
+      // - 其它（record/array/string/nil 等）：ptr
+      auto coerce_to_result_ty = [&](llvm::Value *v, type::Ty *ty) -> llvm::Value * {
+        if (!v) return nullptr;
+        ty = ty ? ty->ActualTy() : nullptr;
+        if (ty && ty->IsSameType(type::IntTy::Instance())) {
+          if (v->getType() == ir_builder->getInt32Ty()) return v;
+          if (v->getType() == ir_builder->getInt1Ty())
+            return ir_builder->CreateZExt(v, ir_builder->getInt32Ty());
+          if (v->getType() == ir_builder->getInt64Ty())
+            return ir_builder->CreateTrunc(v, ir_builder->getInt32Ty());
+          if (v->getType()->isPointerTy()) {
+            llvm::Value *as_i64 = ir_builder->CreatePtrToInt(v, ir_builder->getInt64Ty());
+            return ir_builder->CreateTrunc(as_i64, ir_builder->getInt32Ty());
+          }
+          return v;
+        }
 
-      // Fixme: 如果 then_val 和 else_val 的类型不同，需要统一类型
-      if (then_val->getType() != else_val->getType()) {
-        if (then_val->getType() != ir_builder->getInt64Ty()) {
-          if (then_val->getType()->isIntegerTy()) {
-            then_val = ir_builder->CreateIntCast(then_val, ir_builder->getInt64Ty(), true);
-          } else {
-            then_val = ir_builder->CreatePtrToInt(then_val, ir_builder->getInt64Ty());
-          }
+        // void：不应该进到这里（then_val/else_val 都不为空）
+        if (ty && ty->IsSameType(type::VoidTy::Instance())) return nullptr;
+
+        // 指针类结果：统一成 ptr（nil 会以 0 表示，inttoptr 后就是 null）
+        llvm::Type *ptr_ty = ir_builder->getPtrTy();
+        if (v->getType() == ptr_ty || v->getType()->isPointerTy()) return v;
+        if (v->getType() == ir_builder->getInt64Ty()) return ir_builder->CreateIntToPtr(v, ptr_ty);
+        if (v->getType() == ir_builder->getInt32Ty()) {
+          llvm::Value *z = ir_builder->CreateZExt(v, ir_builder->getInt64Ty());
+          return ir_builder->CreateIntToPtr(z, ptr_ty);
         }
-        if (else_val->getType() != ir_builder->getInt64Ty()) {
-          if (else_val->getType()->isIntegerTy()) {
-            else_val = ir_builder->CreateIntCast(else_val, ir_builder->getInt64Ty(), true);
-          } else {
-            else_val = ir_builder->CreatePtrToInt(else_val, ir_builder->getInt64Ty());
-          }
+        if (v->getType() == ir_builder->getInt1Ty()) {
+          llvm::Value *z = ir_builder->CreateZExt(v, ir_builder->getInt64Ty());
+          return ir_builder->CreateIntToPtr(z, ptr_ty);
         }
-      }
-      
-      // 现在两个值的类型应该相同了
+        return v;
+      };
+
+      type::Ty *result_ty = then_val_ty ? then_val_ty->ty_->ActualTy() : nullptr;
+      then_val = coerce_to_result_ty(then_val, result_ty);
+      else_val = coerce_to_result_ty(else_val, result_ty);
+
+      // 现在两个值的类型应该相同（或至少都能作为 phi 的 incoming）
       llvm::Type *phi_type = then_val->getType();
       llvm::PHINode *phi = ir_builder->CreatePHI(phi_type, 2, "if_result");
       phi->addIncoming(then_val, then_end);
@@ -958,6 +1012,10 @@ tr::ValAndTy *ForExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   // 2. 为循环变量分配存储空间
   frame::Access *var_access = level->frame()->AllocLocal(escape_);
   tr::Access *loop_var_access = new tr::Access(level, var_access);
+
+  // 同 VarDec：为循环变量预留一个 word 的栈帧空间，避免 pass 计算 frame_size 不足导致越界写。
+  (void)ir_builder->CreateCall(tr::TigerIntrinsics[tr::TIGER_ALLOCAI],
+                               {ir_builder->getInt64(8), ir_builder->getInt64(0)});
   llvm::Value *rbp = ir_builder->CreateCall(tr::TigerIntrinsics[tr::TIGER_READSP], {});
   llvm::Value *var_addr = var_access->ToLLVMVal(rbp);
   
