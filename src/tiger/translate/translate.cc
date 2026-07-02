@@ -329,12 +329,6 @@ void VarDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv, tr::Level *level,
   frame::Access *frame_access = level->frame()->AllocLocal(escape_);
   tr::Access *var_access = new tr::Access(level, frame_access);
 
-  // 重要：TigerInstSelectPass 只根据 tiger.allocai 的 size 求和来决定函数栈帧大小。
-  // 但局部变量（AllocLocal）并不会自动生成 allocai，因此可能出现“我们用 readsp+offset 写局部变量，
-  // 但 pass 没给这个函数 sub 足够的 rsp 空间”，进而越界写到返回地址附近导致崩溃（bsearch/qsort 等）。
-  //
-  // 这里插入一个“占位”的 allocai（不使用返回值），只为了把 frame_size 增加一个 word。
-  // offset 取 0 即可（不影响语义），size 固定 8（word size）。
   (void)ir_builder->CreateCall(tr::TigerIntrinsics[tr::TIGER_ALLOCAI],
                                {ir_builder->getInt64(8), ir_builder->getInt64(0)});
   

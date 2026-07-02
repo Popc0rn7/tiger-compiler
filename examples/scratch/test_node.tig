@@ -1,0 +1,15 @@
+let
+  type node = { key: int, left: node, right: node }
+
+  function getnode(i: int) : node =
+    node {key= i, left= nil, right= nil}
+
+  function printint(i: int) =
+    if i = 0 then print("0")
+    else print("non-zero")
+
+  var n : node := getnode(42)
+in
+  printint(n.key)
+end
+

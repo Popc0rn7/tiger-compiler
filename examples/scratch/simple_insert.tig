@@ -1,0 +1,22 @@
+let
+  type node = { key: int, left: node, right: node }
+
+  function insert(t1: node, t2: node) : node =
+    if t1 = nil 
+      then t2 
+      else 
+        if t1.key > t2.key 
+          then node { key = t1.key, left = insert(t1.left, t2), right = t1.right }
+          else node { key = t1.key, left = t1.left, right = insert(t1.right, t2) }
+        
+  function getnode(i: int) : node =
+    node {key= i, left= nil, right= nil}
+
+  function printint(i: int) =
+    if i = 0 then print("0")
+    else print("non-zero")
+
+in
+  print("test")
+end
+

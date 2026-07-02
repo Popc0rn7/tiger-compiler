@@ -1,0 +1,63 @@
+(* 
+ * Tiger 语言类型定义示例
+ * 展示 NameTy, RecordTy, ArrayTy 的使用
+ *)
+
+(* 示例 1: NameTy - 类型别名 *)
+type int_alias = int
+type string_alias = string
+
+(* 示例 2: RecordTy - 记录类型 *)
+type person = {
+    name: string,
+    age: int,
+    id: int
+}
+
+type student = {
+    name: string,
+    student_id: int,
+    grade: int
+}
+
+type complex_record = {
+    x: int,
+    y: int,
+    name: string,
+    nested: person
+}
+
+(* 示例 3: ArrayTy - 数组类型 *)
+type int_array = array of int
+type string_array = array of string
+type person_array = array of person
+
+(* 示例 4: 组合使用 - 嵌套类型 *)
+type point = {
+    x: int,
+    y: int
+}
+
+type point_array = array of point
+
+type matrix = array of int_array
+
+(* 示例 5: 使用类型定义的完整示例 *)
+let
+    type person = {
+        name: string,
+        age: int
+    }
+    
+    type people = array of person
+    
+    var p1: person := person {name = "Alice", age = 25}
+    var p2: person := person {name = "Bob", age = 30}
+    
+    var arr: people := people[2] of person {name = "", age = 0}
+in
+    arr[0] := p1;
+    arr[1] := p2;
+    0
+end
+

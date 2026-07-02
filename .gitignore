@@ -2,6 +2,7 @@
 
 # tar files
 *.tar.gz
+*.tar
 
 # CMake build directories
 build/

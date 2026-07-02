@@ -114,7 +114,7 @@ empty [ \t\n\r]+
 
   "\\^"[A-Z] *string_buf_ptr++ = yytext[2] - '@'; // control characters
   "\\"{dec} *string_buf_ptr++ = dec2char(yytext + 1);
-  "\\"{empty}"\\" /* PROBLEM: skip escaped newline */ {loc.lines(1);}
+  "\\"{empty}"\\" /* Fixme: skip escaped newline */ {loc.lines(1);}
   . {
     *string_buf_ptr++ = yytext[0];
   }

@@ -1,0 +1,8 @@
+let
+  function print(s : string) =
+    print(s)
+
+  var s : string := "hello"
+in
+  print(s)
+end

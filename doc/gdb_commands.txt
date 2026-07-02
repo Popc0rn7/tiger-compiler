@@ -1,0 +1,32 @@
+# GDB 调试命令文件
+# 使用方法: gdb -x gdb_commands.txt build/build_tig/output
+
+# 设置反汇编格式为 Intel
+set disassembly-flavor intel
+
+# 在 tigermain 函数设置断点
+break tigermain
+
+# 运行程序
+run
+
+# 查看 tigermain 的汇编代码
+disassemble tigermain
+
+# 单步执行（汇编级别）
+stepi
+
+# 查看寄存器
+info registers
+
+# 查看栈
+x/20x $rsp
+
+# 继续执行
+continue
+
+
+
+
+
+

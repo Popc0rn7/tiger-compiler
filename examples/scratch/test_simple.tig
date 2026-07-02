@@ -1,0 +1,11 @@
+let
+  type list = {first: int, rest: list}
+
+  function printint(i: int) =
+    if i = 0 then print("0")
+    else print("non-zero")
+
+  var l : list := list{first=42, rest=nil}
+in
+  printint(l.first)
+end
