@@ -345,12 +345,13 @@ void VarDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv, tr::Level *level,
   /* TODO: Put your lab5 code here */
   TIGER_LOG("VarDec", "Translate");
   // 1. 分配局部变量的 Access
+  int local_offset = level->frame()->offset_;
   frame::Access *frame_access = level->frame()->AllocLocal(escape_);
   tr::Access *var_access = new tr::Access(level, frame_access);
 
-  (void)ir_builder->CreateCall(
+  llvm::Value *var_addr = ir_builder->CreateCall(
       tr::TigerIntrinsics[tr::TIGER_ALLOCAI],
-      {ir_builder->getInt64(8), ir_builder->getInt64(0)});
+      {ir_builder->getInt64(8), ir_builder->getInt64(local_offset)});
 
   // 2. 确定变量类型
   type::Ty *val_ty = nullptr;
@@ -364,12 +365,7 @@ void VarDec::Translate(env::VEnvPtr venv, env::TEnvPtr tenv, tr::Level *level,
     val_ty = init_val_ty->ty_->ActualTy();
   }
 
-  // 3. 获取变量的存储地址
-  llvm::Value *rbp =
-      ir_builder->CreateCall(tr::TigerIntrinsics[tr::TIGER_READSP], {});
-  llvm::Value *var_addr = frame_access->ToLLVMVal(rbp);
-
-  // 4. [右值]根据类型处理初始化值：IntTy
+  // 3. [右值]根据类型处理初始化值：IntTy
   // 且是指针时需要加载值，其他类型直接存储指针
   init_val = LoadRValue(init_val_ty);
   ir_builder->CreateStore(init_val, var_addr);
@@ -1061,17 +1057,15 @@ tr::ValAndTy *ForExp::Translate(env::VEnvPtr venv, env::TEnvPtr tenv,
   llvm::Value *hi_val = LoadRValue(hi_val_ty);
 
   // 2. 为循环变量分配存储空间
+  int local_offset = level->frame()->offset_;
   frame::Access *var_access = level->frame()->AllocLocal(escape_);
   tr::Access *loop_var_access = new tr::Access(level, var_access);
 
   // 同 VarDec：为循环变量预留一个 word 的栈帧空间，避免 pass 计算 frame_size
   // 不足导致越界写。
-  (void)ir_builder->CreateCall(
+  llvm::Value *var_addr = ir_builder->CreateCall(
       tr::TigerIntrinsics[tr::TIGER_ALLOCAI],
-      {ir_builder->getInt64(8), ir_builder->getInt64(0)});
-  llvm::Value *rbp =
-      ir_builder->CreateCall(tr::TigerIntrinsics[tr::TIGER_READSP], {});
-  llvm::Value *var_addr = var_access->ToLLVMVal(rbp);
+      {ir_builder->getInt64(8), ir_builder->getInt64(local_offset)});
 
   // 3. 初始化循环变量为下界
   ir_builder->CreateStore(lo_val, var_addr);
