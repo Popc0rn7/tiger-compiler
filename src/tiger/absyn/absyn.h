@@ -50,13 +50,13 @@ enum Oper {
 
 using location_t = yy::location;
 using position_t = yy::position;
-}
+} // namespace absyn
 
 #ifndef TIGER_NO_BACKEND
-#include "tiger/errormsg/errormsg.h" // Should be included after absyn::location_t is declared.
 #include "tiger/env/env.h"
-#include "tiger/semant/types.h"
+#include "tiger/errormsg/errormsg.h" // Should be included after absyn::location_t is declared.
 #include "tiger/escape/escape.h"
+#include "tiger/semant/types.h"
 #endif
 
 namespace absyn {
@@ -401,7 +401,8 @@ public:
   Var *var_;
   Exp *exp_;
 
-  AssignExp(location_t loc, Var *var, Exp *exp) : Exp(loc), var_(var), exp_(exp) {}
+  AssignExp(location_t loc, Var *var, Exp *exp)
+      : Exp(loc), var_(var), exp_(exp) {}
   ~AssignExp() override;
 
   void Print(FILE *out, int d) const override;
@@ -814,8 +815,8 @@ public:
   sym::Symbol *result_;
   Exp *body_;
 
-  FunDec(location_t loc, sym::Symbol *name, FieldList *params, sym::Symbol *result,
-         Exp *body)
+  FunDec(location_t loc, sym::Symbol *name, FieldList *params,
+         sym::Symbol *result, Exp *body)
       : loc_(loc), name_(name), params_(params), result_(result), body_(body) {
     assert(params);
   }

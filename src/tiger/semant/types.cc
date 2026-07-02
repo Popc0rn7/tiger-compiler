@@ -81,17 +81,15 @@ llvm::Value *StringTy::CreateGlobalStringStructPtr(std::string str) {
 
 llvm::Type *VoidTy::GetLLVMType() { return ir_builder->getVoidTy(); }
 
-RecordTy::RecordTy(FieldList *fields) : RecordTy::RecordTy("MyStruct", fields) {}
+RecordTy::RecordTy(FieldList *fields)
+    : RecordTy::RecordTy("MyStruct", fields) {}
 
-RecordTy::RecordTy(const std::string &name, FieldList *fields) : name_(name), fields_(fields), llvm_type_(nullptr) {}
+RecordTy::RecordTy(const std::string &name, FieldList *fields)
+    : name_(name), fields_(fields), llvm_type_(nullptr) {}
 
-llvm::Type *RecordTy::GetLLVMType() {
-  return ir_builder->getPtrTy();
-}
+llvm::Type *RecordTy::GetLLVMType() { return ir_builder->getPtrTy(); }
 
-llvm::Type *ArrayTy::GetLLVMType() {
-  return ir_builder->getPtrTy();
-}
+llvm::Type *ArrayTy::GetLLVMType() { return ir_builder->getPtrTy(); }
 
 llvm::Type *NameTy::GetLLVMType() { return ActualTy()->GetLLVMType(); }
 } // namespace type

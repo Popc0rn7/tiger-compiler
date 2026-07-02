@@ -6,7 +6,7 @@ lexing, parsing, semantic analysis, escape analysis, LLVM IR translation, a
 small LLVM pass for stack-frame lowering, and runtime support for executable
 Tiger programs.
 
-Course reference: [Lab 5: Translate](https://ipads.se.sjtu.edu.cn/courses/compilers/labs/Translate.html).
+Course reference: [IPADS-Compilers](https://ipads.se.sjtu.edu.cn/courses/compilers/labs/Home.html).
 
 ## Repository Layout
 
@@ -63,17 +63,7 @@ lowering plugin is `build/libTigerInstSelectPass.so`.
 Compile and run the factorial example:
 
 ```sh
-make build
-cd build
-mkdir -p build_tig
-
-./test_translate ../testdata/lab5or6/testcases/tfact.tig > build_tig/tfact.1.ll
-opt -load-pass-plugin=./libTigerInstSelectPass.so \
-  -passes=tiger-pass build_tig/tfact.1.ll -S -o build_tig/tfact.2.ll
-llc --frame-pointer=all build_tig/tfact.2.ll -o build_tig/tfact.s
-clang -fPIC -fno-PIE -no-pie build_tig/tfact.s \
-  ../src/tiger/runtime/runtime_llvm.c -o build_tig/tfact
-
+scripts/compile_tiger.sh testdata/lab5or6/testcases/tfact.tig build_tig/tfact
 ./build_tig/tfact
 ```
 
@@ -84,7 +74,21 @@ Expected output:
 ```
 
 Use another Tiger source file by replacing
-`../testdata/lab5or6/testcases/tfact.tig` with your own `.tig` path.
+`testdata/lab5or6/testcases/tfact.tig` with your own `.tig` path.
+
+The script expands to the normal compiler pipeline:
+
+```text
+Tiger source (.tig)
+  -> test_translate
+  -> LLVM IR
+  -> opt + TigerInstSelectPass
+  -> lowered LLVM IR
+  -> llc
+  -> x86 assembly
+  -> clang + runtime_llvm.c
+  -> native executable
+```
 
 ## Testing
 

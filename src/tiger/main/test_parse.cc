@@ -8,7 +8,7 @@ int main(int argc, char **argv) {
     fprintf(stderr, "usage: %s filename\n", argv[0]);
     exit(1);
   }
-  err::ErrorMsg errormsg {};
+  err::ErrorMsg errormsg{};
   auto driver = std::make_unique<TigerFrontendDriver>(argv[1], errormsg);
 
   int res = driver->parse();

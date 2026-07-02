@@ -27,7 +27,8 @@ public:
   llvm::Value *val_;
   bool is_left_;
 
-  ValAndTy(llvm::Value *val, type::Ty *ty, bool is_left = false) : val_(val), ty_(ty), is_left_(is_left) {}
+  ValAndTy(llvm::Value *val, type::Ty *ty, bool is_left = false)
+      : val_(val), ty_(ty), is_left_(is_left) {}
 };
 
 class Level;
@@ -42,12 +43,12 @@ public:
 };
 
 // Predefined LLVM functions that are used in the Tiger compiler.
-extern std::array<llvm::Function*, INTRINSICSCNT> TigerIntrinsics;
+extern std::array<llvm::Function *, INTRINSICSCNT> TigerIntrinsics;
 
 class Level {
 public:
   Level(frame::Frame *frame, Level *parent) : frame_(frame), parent_(parent) {}
-  
+
   frame::Frame *frame() const { return frame_; }
   Level *parent() const { return parent_; }
 
@@ -58,8 +59,7 @@ private:
 
 class ProgTr {
 public:
-  ProgTr(std::unique_ptr<absyn::AbsynTree> absyn_tree,
-         err::ErrorMsg *errormsg)
+  ProgTr(std::unique_ptr<absyn::AbsynTree> absyn_tree, err::ErrorMsg *errormsg)
       : absyn_tree_(std::move(absyn_tree)), errormsg_(errormsg),
         main_level_(std::make_unique<Level>(
             frame::NewFrame(temp::LabelFactory::NamedLabel("tigermain"),

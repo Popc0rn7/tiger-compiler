@@ -82,26 +82,26 @@ public:
   int offset;
   frame::Frame *parent_frame;
 
-  explicit InFrameAccess(int offset, frame::Frame *parent): offset(offset), parent_frame(parent) {}
+  explicit InFrameAccess(int offset, frame::Frame *parent)
+      : offset(offset), parent_frame(parent) {}
 
   // Get the address of the in-frame variable. Always return the address so we
   // can store/load from it.
   llvm::Value *ToLLVMVal(llvm::Value *frame_addr_ptr) const override {
     // 1. 将 frame_addr_ptr (i64) 转换为指针类型
     llvm::Type *ptr_type = ir_builder->getPtrTy();
-    llvm::Value *base_ptr = ir_builder->CreateIntToPtr(
-        frame_addr_ptr, ptr_type);
-    
+    llvm::Value *base_ptr =
+        ir_builder->CreateIntToPtr(frame_addr_ptr, ptr_type);
+
     // 2. 创建偏移量常量
-    llvm::Value *offset_val = llvm::ConstantInt::get(
-        ir_builder->getInt64Ty(), offset);
-    
+    llvm::Value *offset_val =
+        llvm::ConstantInt::get(ir_builder->getInt64Ty(), offset);
+
     // 3. 使用 GEP 计算变量地址: base_ptr + offset
-    llvm::Value *var_addr = ir_builder->CreateGEP(
-        ir_builder->getInt8Ty(),  // 以字节为单位
-        base_ptr,
-        offset_val);
-    
+    llvm::Value *var_addr =
+        ir_builder->CreateGEP(ir_builder->getInt8Ty(), // 以字节为单位
+                              base_ptr, offset_val);
+
     // 4. 返回变量地址（指针）
     return var_addr;
   }
@@ -141,13 +141,13 @@ public:
 
 frame::Frame *NewFrame(temp::Label *name, std::list<bool> formals) {
   /* TODO: Put your lab5 code here */
-  
+
   // 先创建 formals Access 列表
   auto *formals_list = new std::list<frame::Access *>();
-  
+
   // 创建 X64Frame（此时 formals_list 是空的，后续会填充）
   X64Frame *frame = new X64Frame(name, formals_list);
-  
+
   // 为每个 formal 创建 Access
   int offset = 0;
   for (bool escape : formals) {

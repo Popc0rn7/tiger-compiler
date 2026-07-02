@@ -17,7 +17,7 @@ void SimpleVar::Traverse(esc::EscEnvPtr env, int depth) {
   /* TODO: Put your lab 5 part 1 code here */
   // find the entry in the environment
   auto entry = env->Look(sym_);
-  if (entry) { // exist
+  if (entry) {                   // exist
     if (entry->depth_ < depth) { // valid escape
       *entry->escape_ = true;
     }
@@ -149,9 +149,10 @@ void FunctionDec::Traverse(esc::EscEnvPtr env, int depth) {
     auto params = fundec->params_->GetList();
     for (auto &param : params) {
       param->escape_ = false;
-      env->Enter(param->name_, new esc::EscapeEntry(depth+1, &param->escape_));
+      env->Enter(param->name_,
+                 new esc::EscapeEntry(depth + 1, &param->escape_));
     }
-    fundec->body_->Traverse(env, depth+1);
+    fundec->body_->Traverse(env, depth + 1);
     env->EndScope();
   }
   return;

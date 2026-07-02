@@ -27,7 +27,7 @@ public:
              Args &&...args) {
     this->any_errors_ = true;
 
-    std::ostringstream oss {};
+    std::ostringstream oss{};
     oss << loc;
     int sz = 0; // the length of the constructed error message
     std::string rel_fmt = "%s: " + fmt + '\n';

@@ -1,15 +1,14 @@
 #ifndef TIGER_FONTEND_DRIVER_H
 #define TIGER_FONTEND_DRIVER_H
 
-#include <memory>
-#include "tiger/errormsg/errormsg.h"
-#include "tiger/absyn/absyn.h"
 #include "parser.hh"
+#include "tiger/absyn/absyn.h"
+#include "tiger/errormsg/errormsg.h"
+#include <memory>
 
 class TigerFrontendDriver;
 
-#define YY_DECL \
-  yy::parser::symbol_type yylex(TigerFrontendDriver& drv)
+#define YY_DECL yy::parser::symbol_type yylex(TigerFrontendDriver &drv)
 
 YY_DECL;
 
@@ -33,7 +32,8 @@ public:
   /// Symbol kinds.
   using SKind = yy::parser::symbol_kind;
 
-  TigerFrontendDriver(std::string_view f, err::ErrorMsg &errmsg) : file(new std::string{f}), parse_result(nullptr), errormsg(errmsg) { }
+  TigerFrontendDriver(std::string_view f, err::ErrorMsg &errmsg)
+      : file(new std::string{f}), parse_result(nullptr), errormsg(errmsg) {}
 
   /**
    * Auxiliary methods for initializing/cleanup states before and after @c yylex
@@ -53,9 +53,7 @@ public:
    *
    * @return the next token
    */
-  yy::parser::symbol_type lex() {
-    return yylex(*this);
-  }
+  yy::parser::symbol_type lex() { return yylex(*this); }
 
   /**
    * Parse the whole file.
@@ -77,7 +75,7 @@ public:
   /// The root of the whole AST.
   absyn::AbsynTree *parse_result;
 
-  err::ErrorMsg& errormsg;
+  err::ErrorMsg &errormsg;
 };
 
 #endif

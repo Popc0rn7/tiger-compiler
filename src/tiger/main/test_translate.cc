@@ -1,6 +1,6 @@
 #include "tiger/absyn/absyn.h"
-#include "tiger/frame/x64frame.h"
 #include "tiger/escape/escape.h"
+#include "tiger/frame/x64frame.h"
 #include "tiger/frontend/driver.h"
 #include "tiger/semant/semant.h"
 #include "tiger/translate/translate.h"
@@ -33,7 +33,7 @@ int main(int argc, char **argv) {
       TigerFrontendDriver driver(argv[1], errormsg);
       int res = driver.parse();
       if (res != 0) {
-        std::cerr << "Parse file `"<< driver.file  <<"' error!" << std::endl;
+        std::cerr << "Parse file `" << driver.file << "' error!" << std::endl;
         return res;
       }
       absyn_tree.reset(driver.parse_result);

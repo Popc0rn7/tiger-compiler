@@ -14,8 +14,7 @@ namespace sem {
 // lab4 only
 class ProgSem {
 public:
-  ProgSem(std::unique_ptr<absyn::AbsynTree> absyn_tree,
-          err::ErrorMsg &errormsg)
+  ProgSem(std::unique_ptr<absyn::AbsynTree> absyn_tree, err::ErrorMsg &errormsg)
       : absyn_tree_(std::move(absyn_tree)), errormsg_(errormsg),
         tenv_(std::make_unique<env::TEnv>()),
         venv_(std::make_unique<env::VEnv>()) {}

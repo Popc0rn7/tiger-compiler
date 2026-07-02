@@ -2,13 +2,13 @@
 #define TIGER_SEMANT_TYPES_H_
 
 #include <list>
-#include <string>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Type.h>
 #include <llvm/IR/Value.h>
+#include <string>
 
 #include "tiger/symbol/symbol.h"
 

@@ -1,7 +1,7 @@
 #include <set>
 
-#include "tiger/semant/semant.h"
 #include "tiger/absyn/absyn.h"
+#include "tiger/semant/semant.h"
 
 namespace absyn {
 
@@ -16,9 +16,9 @@ type::Ty *SimpleVar::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv,
   /* TODO: Put your lab4 code here */
   env::EnvEntry *entry = venv->Look(sym_);
   if (entry && typeid(*entry) == typeid(env::VarEntry)) {
-      return (static_cast<env::VarEntry *>(entry))->ty_->ActualTy();
+    return (static_cast<env::VarEntry *>(entry))->ty_->ActualTy();
   } else {
-      errormsg->Error(loc_, "undefined variable %s", sym_->Name().data());
+    errormsg->Error(loc_, "undefined variable %s", sym_->Name().data());
   }
   return type::IntTy::Instance();
 }
@@ -37,13 +37,14 @@ type::Ty *FieldVar::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv,
     return type::IntTy::Instance();
   }
 
-  std::list<type::Field *> fields = static_cast<type::RecordTy *>(var_ty)->fields_->GetList();
+  std::list<type::Field *> fields =
+      static_cast<type::RecordTy *>(var_ty)->fields_->GetList();
   for (type::Field *field : fields) {
     if (field->name_ == sym_) {
       return field->ty_;
     }
   }
-  
+
   errormsg->Error(loc_, "field %s doesn't exist", sym_->Name().data());
   return type::IntTy::Instance();
 }
@@ -106,9 +107,11 @@ type::Ty *CallExp::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv,
   }
 
   std::list<Exp *> args_list = args_->GetList();
-  std::list<type::Ty *> formal_list = static_cast<env::FunEntry *>(func_entry)->formals_->GetList();
+  std::list<type::Ty *> formal_list =
+      static_cast<env::FunEntry *>(func_entry)->formals_->GetList();
   if (args_list.size() != formal_list.size()) {
-    errormsg->Error(loc_, "param length mismatch in function %s", func_->Name().data());
+    errormsg->Error(loc_, "param length mismatch in function %s",
+                    func_->Name().data());
     return type::VoidTy::Instance();
   }
   auto arg_it = args_list.begin();
@@ -133,15 +136,16 @@ type::Ty *OpExp::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv,
   /* TODO: Put your lab4 code here */
   type::Ty *left_ty = left_->SemAnalyze(venv, tenv, labelcount, errormsg);
   type::Ty *right_ty = right_->SemAnalyze(venv, tenv, labelcount, errormsg);
-  
+
   if (!left_ty || !right_ty) {
     return type::IntTy::Instance();
   }
-  
+
   type::Ty *left_actual = left_ty->ActualTy();
   type::Ty *right_actual = right_ty->ActualTy();
 
-  if (oper_ == absyn::PLUS_OP || oper_ == absyn::MINUS_OP || oper_ == absyn::TIMES_OP || oper_ == absyn::DIVIDE_OP) {
+  if (oper_ == absyn::PLUS_OP || oper_ == absyn::MINUS_OP ||
+      oper_ == absyn::TIMES_OP || oper_ == absyn::DIVIDE_OP) {
     if (typeid(*left_actual) != typeid(type::IntTy)) {
       errormsg->Error(left_->loc_, "integer required");
     }
@@ -149,8 +153,8 @@ type::Ty *OpExp::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv,
       errormsg->Error(right_->loc_, "integer required");
     }
     return type::IntTy::Instance();
-  }
-  else if (oper_ == absyn::LT_OP || oper_ == absyn::LE_OP || oper_ == absyn::GT_OP || oper_ == absyn::GE_OP) {
+  } else if (oper_ == absyn::LT_OP || oper_ == absyn::LE_OP ||
+             oper_ == absyn::GT_OP || oper_ == absyn::GE_OP) {
     // 比较运算符（<, <=, >, >=）只能用于整数
     // 先检查类型是否匹配
     if (!left_actual->IsSameType(right_actual)) {
@@ -165,15 +169,13 @@ type::Ty *OpExp::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv,
       errormsg->Error(right_->loc_, "integer required");
     }
     return type::IntTy::Instance();
-  }
-  else if (oper_ == absyn::EQ_OP || oper_ == absyn::NEQ_OP) {
+  } else if (oper_ == absyn::EQ_OP || oper_ == absyn::NEQ_OP) {
     // 相等/不等运算符：允许 nil 与 record/array 比较
     if (!left_actual->IsSameType(right_actual)) {
       errormsg->Error(loc_, "same type required");
     }
     return type::IntTy::Instance();
-  }
-  else if (oper_ == absyn::AND_OP || oper_ == absyn::OR_OP) {
+  } else if (oper_ == absyn::AND_OP || oper_ == absyn::OR_OP) {
     // 逻辑运算符：两个操作数都应该是整数（在Tiger中，0表示false，非0表示true）
     if (typeid(*left_actual) != typeid(type::IntTy)) {
       errormsg->Error(left_->loc_, "integer required");
@@ -182,8 +184,7 @@ type::Ty *OpExp::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv,
       errormsg->Error(right_->loc_, "integer required");
     }
     return type::IntTy::Instance();
-  }
-  else {
+  } else {
     return type::IntTy::Instance();
   }
 }
@@ -196,7 +197,7 @@ type::Ty *RecordExp::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv,
     errormsg->Error(loc_, "undefined type %s", typ_->Name().data());
     return type::VoidTy::Instance();
   }
-  
+
   return static_cast<type::RecordTy *>(ty)->ActualTy();
 }
 
@@ -228,7 +229,7 @@ type::Ty *AssignExp::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv,
       }
     }
   }
-  
+
   type::Ty *var_ty = var_->SemAnalyze(venv, tenv, labelcount, errormsg);
   type::Ty *exp_ty = exp_->SemAnalyze(venv, tenv, labelcount, errormsg);
   if (!var_ty || !exp_ty) {
@@ -260,7 +261,7 @@ type::Ty *IfExp::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv,
       errormsg->Error(elsee_->loc_, "then exp and else exp type mismatch");
     }
   } else {
-    if (typeid(*then_ty)!=typeid(type::VoidTy)) {
+    if (typeid(*then_ty) != typeid(type::VoidTy)) {
       errormsg->Error(then_->loc_, "if-then exp's body must produce no value");
     }
   }
@@ -299,7 +300,7 @@ type::Ty *ForExp::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv,
   if (typeid(*hi_ty) != typeid(type::IntTy)) {
     errormsg->Error(hi_->loc_, "for exp's range type is not integer");
   }
-  
+
   venv->BeginScope();
   venv->Enter(var_, new env::VarEntry(type::IntTy::Instance(), true));
   type::Ty *body_ty = body_->SemAnalyze(venv, tenv, labelcount + 1, errormsg);
@@ -326,14 +327,14 @@ type::Ty *LetExp::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv,
   venv->BeginScope();
   tenv->BeginScope();
   for (Dec *dec : decs_->GetList())
-      dec->SemAnalyze(venv, tenv, labelcount, errormsg);
+    dec->SemAnalyze(venv, tenv, labelcount, errormsg);
 
   type::Ty *result;
-  if (!body_) 
-      result = type::VoidTy::Instance();
-  else 
-      result = body_->SemAnalyze(venv, tenv, labelcount, errormsg);
- 
+  if (!body_)
+    result = type::VoidTy::Instance();
+  else
+    result = body_->SemAnalyze(venv, tenv, labelcount, errormsg);
+
   tenv->EndScope();
   venv->EndScope();
   return result;
@@ -383,11 +384,12 @@ void FunctionDec::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv,
       errormsg->Error(function->loc_, "two functions have the same name");
       continue;
     }
-    
+
     absyn::FieldList *params = function->params_;
     type::TyList *formals = params->MakeFormalTyList(tenv, errormsg);
 
-    type::Ty *result_ty = function->result_ ? tenv->Look(function->result_) : type::VoidTy::Instance();
+    type::Ty *result_ty = function->result_ ? tenv->Look(function->result_)
+                                            : type::VoidTy::Instance();
     venv->Enter(function->name_, new env::FunEntry(formals, result_ty));
   }
 
@@ -400,7 +402,8 @@ void FunctionDec::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv,
     venv->BeginScope();
 
     absyn::FieldList *params = function->params_;
-    std::list<type::Ty *> formal_list = static_cast<env::FunEntry *>(name_entry)->formals_->GetList();
+    std::list<type::Ty *> formal_list =
+        static_cast<env::FunEntry *>(name_entry)->formals_->GetList();
     std::list<absyn::Field *> param_list = params->GetList();
     if (formal_list.size() != param_list.size()) {
       errormsg->Error(function->loc_, "number of parameters mismatch");
@@ -410,11 +413,14 @@ void FunctionDec::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv,
     auto formal_it = formal_list.begin();
     auto param_it = param_list.begin();
     for (; formal_it != formal_list.end(); formal_it++, param_it++) {
-      venv->Enter((*param_it)->name_, new env::VarEntry((*formal_it)->ActualTy()));
+      venv->Enter((*param_it)->name_,
+                  new env::VarEntry((*formal_it)->ActualTy()));
     }
 
-    type::Ty *result_ty = function->body_->SemAnalyze(venv, tenv, labelcount, errormsg);
-    type::Ty *expected_result = static_cast<env::FunEntry *>(name_entry)->result_;
+    type::Ty *result_ty =
+        function->body_->SemAnalyze(venv, tenv, labelcount, errormsg);
+    type::Ty *expected_result =
+        static_cast<env::FunEntry *>(name_entry)->result_;
     if (!result_ty->IsSameType(expected_result)) {
       errormsg->Error(function->loc_, "procedure returns value");
     }
@@ -449,7 +455,7 @@ void TypeDec::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv, int labelcount,
                          err::ErrorMsg *errormsg) const {
   /* TODO: Put your lab4 code here */
   std::list<NameAndTy *> name_and_ty_list_ = types_->GetList();
-  
+
   // First pass: check for duplicate definitions and create placeholders
   for (NameAndTy *name_and_ty : name_and_ty_list_) {
     if (tenv->Look(name_and_ty->name_)) {
@@ -460,22 +466,25 @@ void TypeDec::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv, int labelcount,
     type::NameTy *name_ty = new type::NameTy(name_and_ty->name_, nullptr);
     tenv->Enter(name_and_ty->name_, name_ty);
   }
-  
+
   // Second pass: resolve type definitions and detect cycles
   for (NameAndTy *name_and_ty : name_and_ty_list_) {
     type::Ty *ty = tenv->Look(name_and_ty->name_);
-    if (!ty) continue; // Skip if duplicate definition
-    
+    if (!ty)
+      continue; // Skip if duplicate definition
+
     type::NameTy *name_ty = static_cast<type::NameTy *>(ty);
-    
+
     // Resolve the type definition
     type::Ty *actual_ty = name_and_ty->ty_->SemAnalyze(tenv, errormsg);
-    
-    // Check for cycles: follow the type chain to see if we come back to this type
+
+    // Check for cycles: follow the type chain to see if we come back to this
+    // type
     std::set<sym::Symbol *> visited;
     type::Ty *current = actual_ty;
-    
-    while (type::NameTy *name_ty_check = dynamic_cast<type::NameTy *>(current)) {
+
+    while (type::NameTy *name_ty_check =
+               dynamic_cast<type::NameTy *>(current)) {
       if (name_ty_check->sym_ == name_and_ty->name_) {
         // Found a cycle back to the original type
         // Calculate error location: from first type to last type
@@ -491,12 +500,13 @@ void TypeDec::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv, int labelcount,
         break; // Already visited, avoid infinite loop
       }
       visited.insert(name_ty_check->sym_);
-      
+
       // Look up the next type in the chain
       type::Ty *next_ty = tenv->Look(name_ty_check->sym_);
-      if (!next_ty) break;
+      if (!next_ty)
+        break;
       current = next_ty;
-      
+
       // If it's already resolved, follow its ty_ field
       if (type::NameTy *resolved = dynamic_cast<type::NameTy *>(current)) {
         if (resolved->ty_) {
@@ -504,7 +514,7 @@ void TypeDec::SemAnalyze(env::VEnvPtr venv, env::TEnvPtr tenv, int labelcount,
         }
       }
     }
-    
+
     // Set the actual type
     name_ty->ty_ = actual_ty;
   }
@@ -529,9 +539,11 @@ type::Ty *RecordTy::SemAnalyze(env::TEnvPtr tenv,
   for (Field *field : field_list) {
     type::Ty *field_type = tenv->Look(field->typ_);
     if (!field_type) {
-      errormsg->Error(field->loc_, "undefined type %s", field->typ_->Name().data());
+      errormsg->Error(field->loc_, "undefined type %s",
+                      field->typ_->Name().data());
       // 即使类型未定义，也添加一个占位符，避免后续处理出错
-      type_field_list->Append(new type::Field{field->name_, type::IntTy::Instance()});
+      type_field_list->Append(
+          new type::Field{field->name_, type::IntTy::Instance()});
     } else {
       type_field_list->Append(new type::Field{field->name_, field_type});
     }

@@ -1,5 +1,5 @@
-#include <iomanip>
 #include "tiger/frontend/driver.h"
+#include <iomanip>
 
 int main(int argc, char **argv) {
   if (argc != 2) {
@@ -7,7 +7,7 @@ int main(int argc, char **argv) {
     exit(1);
   }
 
-  err::ErrorMsg errormsg {};
+  err::ErrorMsg errormsg{};
 
   auto driver = std::make_unique<TigerFrontendDriver>(argv[1], errormsg);
   driver->scan_begin();
@@ -23,15 +23,15 @@ int main(int argc, char **argv) {
 
       // Print the token kind and the beginning position.
       auto pos = token.location.begin;
-      std::cout << std::right << std::setw(10) << token.name()
-                << std::right << std::setw(5) << pos.line << ':'
-                << std::left << std::setw(5) << pos.column;
+      std::cout << std::right << std::setw(10) << token.name() << std::right
+                << std::setw(5) << pos.line << ':' << std::left << std::setw(5)
+                << pos.column;
 
       // Print the semantic value.
       std::cout << std::left;
       switch (token.kind()) {
       case SKind::S_ID:
-        std::cout << ' ' << token.value.as<sym::Symbol*>()->Name();
+        std::cout << ' ' << token.value.as<sym::Symbol *>()->Name();
         break;
       case SKind::S_INT:
         std::cout << ' ' << token.value.as<int>();

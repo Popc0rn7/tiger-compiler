@@ -13,7 +13,7 @@ class Level;
 namespace llvm {
 class FunctionType;
 class Function;
-}
+} // namespace llvm
 
 namespace env {
 class EnvEntry {
